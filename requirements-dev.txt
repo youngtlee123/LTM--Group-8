@@ -1,4 +1,4 @@
 # Thư viện cho kiểm thử (CI cài file này)
 -r requirements.txt
 pytest>=8
-httpx>=0.27
+httpx>=0.29.0
