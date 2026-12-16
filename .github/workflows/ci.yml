@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  merge_group: # cần cho Merge queue (nếu bật)
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # Tên job này là "status check" bắt buộc trong Ruleset, đừng đổi tên.
+    name: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Check that no secrets are committed
+        run: |
+          test ! -f .env || (echo ".env must not be committed" && exit 1)
+          ! git grep -nE 'sk-ant-[A-Za-z0-9_-]{20,}' -- . ':!tests/*'
+
+      - name: Run tests (protocol, target v0/v1, 60 TCP + 50 UDP clients, fuzzing, AI fallback, dashboard)
+        # Mã thoát 5 = chưa có test nào (bước commit đầu tiên): vẫn tính là qua.
+        run: pytest -q || [ $? -eq 5 ]

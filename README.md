@@ -1,138 +1,233 @@
-# Hướng dẫn commit bộ khung B16 vào repo mới (nhóm 8)
+# B16: Bộ kiểm thử tải và fuzzing cho giao thức tự thiết kế
 
-Thư mục `B16` này chứa đầy đủ bộ khung của đề B16, giữ đúng cấu trúc repo.
-Claude **không** push gì. Nhóm tự chép từng phần vào repo, tự commit và mở PR, để lịch sử GitHub đứng tên từng thành viên
-(giảng viên yêu cầu **mọi thành viên có commit**).
+Đồ án nhóm môn **Lập trình mạng** (HK1 2026-2027, lớp 012012301305), **nhóm 8**, 4 người.
 
-> File này chỉ để hướng dẫn, **không cần commit** nó vào repo.
-> Nhớ ghi nhật ký AI sau mỗi buổi (xem `CONTRIBUTING.md`, mục "Nhật ký AI").
-> Repo cũ `LTM` (đề A05) giữ nguyên làm tham khảo, **không** chép code A05 sang repo mới.
+| | |
+|---|---|
+| Mã đề tài | **B16** (Nhóm B: ứng dụng mạng tích hợp AI) |
+| Giải quyết việc gì, cho ai | **Tìm lỗi giao thức trước khi đưa vào dùng**, cho **đội phát triển** |
+| Kỹ thuật mạng | **Client bất đồng bộ** (`asyncio`) sinh **hàng nghìn kết nối TCP/TLS và UDP**, gửi **thông điệp sai định dạng** |
+| Vai trò của AI | **Sinh ca kiểm thử từ tài liệu đặc tả giao thức** (`docs/PROTOCOL.md`) |
+| Trọng tâm báo cáo | **Số kết nối tối đa, độ trễ theo tải; danh sách lỗi tìm được và cách sửa trong máy chủ mẫu** |
+| Dữ liệu | Chỉ tài khoản và tin nhắn **mô phỏng**; chỉ bắn vào máy chủ mẫu trong **mạng lab** của nhóm |
 
-## 1. Mỗi file làm gì
+## Mục lục
 
-### Nền tảng (cấu hình, tài liệu)
+1. [Kiến trúc](#kiến-trúc)
+2. [Cài đặt trên máy mới](#cài-đặt-trên-máy-mới)
+3. [Biến môi trường](#biến-môi-trường)
+4. [Chạy demo](#chạy-demo)
+5. [Kiểm thử và đo tải](#kiểm-thử-và-đo-tải)
+6. [Cấu trúc thư mục](#cấu-trúc-thư-mục)
+7. [Đáp ứng yêu cầu của giảng viên](#đáp-ứng-yêu-cầu-của-giảng-viên)
+8. [Thành viên và phân công](#thành-viên-và-phân-công)
+9. [Thông tin nộp bài](#thông-tin-nộp-bài)
 
-| File | Làm gì |
-|------|--------|
-| `README.md` | Giới thiệu đề B16, cài đặt, chạy demo, test, thành viên, thông tin nộp bài |
-| `.gitignore` | Không cho commit `.env`, `certs/`, `data/users.json`, `results/`, `.venv/`, nhật ký AI cá nhân… |
-| `.env.example` | Mẫu biến môi trường. Copy thành `.env` trên máy mình, **không commit `.env`** |
-| `requirements.txt` / `requirements-dev.txt` | Thư viện chạy / thư viện chạy + test |
-| `pyproject.toml` | Cấu hình pytest (cho phép `import common`, `target`… từ thư mục gốc) |
-| `data/.gitkeep` | Giữ thư mục `data/` (nơi sinh ra `users.json`) |
-| `.editorconfig`, `.gitattributes` | Thống nhất định dạng file, xuống dòng giữa Windows và macOS |
-| `CONTRIBUTING.md`, `development.md` | Quy tắc nhóm (nhánh, PR, Tle review), ghi chú khi phát triển |
-| `.github/workflows/ci.yml` | CI job `build`: cài Python, chặn commit khóa API, chạy `pytest` |
-| `.github/pull_request_template.md`, `.github/ISSUE_TEMPLATE/`, `.github/dependabot.yml` | Mẫu PR, mẫu báo lỗi, tự cập nhật action và thư viện |
-| `.github/CODEOWNERS` | Tự động thêm Tle làm Reviewer cho mọi PR |
-| `docs/SPEC.md` | 5 chức năng có tiêu chí đo được, lỗi cài sẵn v0/v1, 7 câu hỏi cần chốt |
-| `docs/PROTOCOL.md` | Đặc tả giao thức (AI đọc file này để sinh ca), kênh UDP, cách phân loại phản ứng, API dashboard |
-| `docs/TASKS.md` | Kế hoạch 4 tuần cho 4 vai trò |
-| `docs/README.md`, `docs/README_DRIVE_TEMPLATE.txt` | Đối chiếu 10 mục báo cáo, 5 thành phần nộp; mẫu `README.txt` cho Drive |
+## Kiến trúc
 
-### Mã nguồn
-
-| File | Làm gì |
-|------|--------|
-| `main.py` | **File chính.** `python main.py target [--mode v0]` chạy máy chủ mẫu; `python main.py dashboard` chạy dashboard |
-| `common/protocol.py` | Giao thức tự thiết kế: khung = 4 byte độ dài + JSON, loại thông điệp, mã lỗi, `read_frame`, chế độ `strict` |
-| `common/tls.py` | Kết nối TLS bắt buộc phiên bản 1.3 cho máy chủ và client |
-| `target/config.py` | Cấu hình máy chủ mẫu từ biến môi trường, chọn bản `v0`/`v1` |
-| `target/auth.py` | Băm mật khẩu PBKDF2, khóa tạm khi sai 5 lần, cấp token (dùng cả cho dashboard) |
-| `target/chat.py` | Lõi chat của máy chủ mẫu: phiên, phòng, phát tán tin, giới hạn tốc độ |
-| `target/tcp_server.py` | Nhận kết nối TCP/TLS, đọc khung, timeout, giới hạn số kết nối; v0 cố tình thiếu bảo vệ |
-| `target/udp_probe.py` | Dịch vụ UDP phản hồi gói đo 24 byte (RTT, mất gói) |
-| `client/connection.py`, `client/cli.py` | Thư viện client đúng giao thức; client dòng lệnh để thử tay |
-| `loadfuzz/load.py` | Sinh tải chat 50+ client, đo độ trễ; `run_ramp` tìm số kết nối tối đa |
-| `loadfuzz/udp_load.py` | Sinh tải UDP, đo RTT, mất gói, trùng, sai thứ tự |
-| `loadfuzz/stats.py` | Phân vị p50/p95/p99 |
-| `loadfuzz/mutators.py` | 27 ca fuzzing có sẵn (định khung, JSON, lược đồ, xác thực, ngữ nghĩa, tài nguyên, vận chuyển) |
-| `loadfuzz/fuzz.py` | Chạy ca, phân loại `error/reply/dropped/hang/crash`, kiểm tra máy chủ còn sống sau mỗi ca |
-| `loadfuzz/__main__.py` | Dòng lệnh `python -m loadfuzz load|ramp|udp|fuzz|gen` |
-| `loadfuzz/ai/provider.py` | Gọi LLM, khóa đọc từ `ANTHROPIC_API_KEY` |
-| `loadfuzz/ai/casegen.py` | AI sinh ca từ `docs/PROTOCOL.md`, kiểm tra lược đồ chặt, bộ sinh dự phòng khi AI lỗi |
-| `loadfuzz/ai/guard.py` | Chống prompt injection trong đặc tả, che khóa ở đầu ra |
-| `dashboard/app.py` | FastAPI: đăng nhập, chạy đợt đo/fuzz (REST), đẩy tiến độ (WebSocket) |
-| `scripts/gen_cert.py`, `scripts/seed_users.py` | Tạo chứng chỉ tự ký; tạo tài khoản mô phỏng |
-| `tests/*.py` | 56 test: giao thức, xác thực, máy chủ mẫu, tải, fuzz v0/v1, AI, dashboard |
-| `*/__init__.py` | Đánh dấu thư mục là package Python |
-
-## 2. Ai commit file nào, theo thứ tự nào
-
-Làm **đúng thứ tự**, mỗi bước là một nhánh và một PR, merge xong mới sang bước sau (bước sau `import` code bước trước).
-Bước 1 do Tle đẩy thẳng lên `main` **trước khi bật Ruleset**, hoặc tạm tắt Ruleset (xem `HUONG_DAN_CAU_HINH_REPO.md`).
-Từ bước 2 trở đi đi qua PR, thêm `youngtlee123` làm Reviewer, Tle Approve rồi mới merge.
-Mỗi bước đã được kiểm tra: chép đúng các file đến bước đó thì `pytest` đều xanh.
-
-| Bước | Ai | Nhánh gợi ý | File | Commit message gợi ý |
-|------|----|-------------|------|----------------------|
-| 1 | Tle (nhóm trưởng) | `main` (ngay sau commit README tạo repo) | `README.md`, `.gitignore`, `.env.example`, `requirements.txt`, `requirements-dev.txt`, `pyproject.toml`, `data/.gitkeep`, `.editorconfig`, `.gitattributes`, `CONTRIBUTING.md`, `development.md`, toàn bộ `.github/`, toàn bộ `docs/` | `Add project setup, docs and CI for B16` |
-| 2 | R1 Giao thức | `feature/protocol-framing` | `common/__init__.py`, `common/protocol.py`, `common/tls.py`, `tests/conftest.py`, `tests/test_protocol.py` | `Add length-prefixed JSON protocol with strict and lax modes` |
-| 3 | R3 AI và bảo mật | `feature/auth-and-certs` | `target/__init__.py`, `target/config.py`, `target/auth.py`, `scripts/__init__.py`, `scripts/gen_cert.py`, `scripts/seed_users.py`, `tests/test_auth.py` | `Add PBKDF2 login, target config and lab certificates` |
-| 4 | R4 Fuzz và báo cáo | `feature/protocol-client` | `client/__init__.py`, `client/connection.py`, `client/cli.py` | `Add protocol client library and CLI` |
-| 5 | R1 Giao thức | `feature/sample-server` | `target/chat.py`, `target/tcp_server.py`, `target/udp_probe.py`, `main.py`, `tests/test_target.py` | `Add sample TLS chat server with v0 planted bugs and UDP probe` |
-| 6 | R2 Tải và dashboard | `feature/load-generator` | `loadfuzz/__init__.py`, `loadfuzz/stats.py`, `loadfuzz/load.py`, `loadfuzz/udp_load.py`, `loadfuzz/__main__.py`, `tests/test_load.py` | `Add async TCP/UDP load generator and connection ramp` |
-| 7 | R4 Fuzz và báo cáo | `feature/fuzz-runner` | `loadfuzz/mutators.py`, `loadfuzz/fuzz.py`, `tests/test_fuzz.py` | `Add fuzz cases and runner that classifies server reactions` |
-| 8 | R3 AI và bảo mật | `feature/ai-case-generator` | `loadfuzz/ai/__init__.py`, `loadfuzz/ai/provider.py`, `loadfuzz/ai/casegen.py`, `loadfuzz/ai/guard.py`, `tests/test_casegen.py` | `Add AI test case generation with schema checks and fallback` |
-| 9 | R2 Tải và dashboard | `feature/dashboard` | `dashboard/__init__.py`, `dashboard/app.py`, `tests/test_dashboard.py` | `Add REST and WebSocket dashboard for test runs` |
-
-Kiểm tra nhanh sau mỗi bước (trong thư mục repo, đã kích hoạt `.venv`):
-
-| Sau bước | Lệnh kiểm tra | Kết quả |
-|----------|---------------|---------|
-| 1 | CI trên GitHub | `build` xanh (chưa có test nào) |
-| 2 | `pytest` | 13 passed |
-| 3 | `pytest` | 17 passed |
-| 4 | `python -c "import client"` và `pytest` | không lỗi, 17 passed |
-| 5 | `pytest`; `python scripts/gen_cert.py`, `python scripts/seed_users.py alice bob`, `python main.py target` khởi động không lỗi | 25 passed |
-| 6 | `pytest`; `python -m loadfuzz load --clients 50` khi máy chủ mẫu đang chạy | 29 passed |
-| 7 | `pytest`; `python main.py target --mode v0` rồi `python -m loadfuzz fuzz` thấy lỗi | 32 passed |
-| 8 | `pytest`; `python -m loadfuzz gen` (không có khóa thì ra ca `spec-fallback`) | 52 passed |
-| 9 | `pytest`; `python main.py dashboard` rồi mở `https://127.0.0.1:8443/docs` | 56 passed |
-
-Mỗi người nên **đọc kỹ file mình commit** và giải thích được nó. Muốn nhiều commit hơn thì commit từng file một trong cùng nhánh.
-
-## 3. Lệnh git cho mỗi bước
-
-Ví dụ bước 2 (R1), Windows PowerShell. Giả sử repo đã clone ở `G:\Nhom\LTM--Group-8` và thư mục bộ khung giải nén ở `G:\Nhom\B16`.
-
-```powershell
-# 1. Cập nhật main mới nhất
-cd G:\Nhom\LTM--Group-8
-git checkout main
-git pull
-
-# 2. Tạo nhánh cho việc của mình
-git checkout -b feature/protocol-framing
-
-# 3. Chép đúng các file của bước mình (giữ nguyên đường dẫn)
-New-Item -ItemType Directory -Force common, tests | Out-Null
-Copy-Item ..\B16\common\__init__.py, ..\B16\common\protocol.py, ..\B16\common\tls.py common\
-Copy-Item ..\B16\tests\conftest.py, ..\B16\tests\test_protocol.py tests\
-
-# 4. Chạy thử trước khi commit
-pytest
-
-# 5. Commit và push
-git add common tests
-git status        # kiểm tra KHÔNG có .env, certs/, data/users.json
-git commit -m "Add length-prefixed JSON protocol with strict and lax modes"
-git push -u origin feature/protocol-framing
+```mermaid
+flowchart LR
+    USER["Người dùng<br/>trình duyệt / curl / dòng lệnh"] -- "HTTPS + WSS" --> DASH
+    CLI["python -m loadfuzz"] --> TOOLS
+    subgraph Tool["Bộ công cụ B16"]
+        DASH["Dashboard FastAPI<br/>REST + WebSocket<br/>dashboard/app.py"] --> TOOLS
+        TOOLS["loadfuzz/<br/>load.py · udp_load.py<br/>mutators.py · fuzz.py"]
+        DASH --> AIGEN["AI sinh ca kiểm thử<br/>+ chống prompt injection<br/>loadfuzz/ai/"]
+        AIGEN --> TOOLS
+    end
+    AIGEN -- "HTTPS, khóa trong biến môi trường" --> LLM["Dịch vụ LLM"]
+    AIGEN -. "lỗi / chậm / không có khóa" .-> FB["Bộ sinh dự phòng<br/>từ đặc tả"]
+    TOOLS -- "TCP + TLS 1.3<br/>khung 4 byte + JSON<br/>(đúng và SAI định dạng)" --> TCP
+    TOOLS -- "UDP 24 byte<br/>seq + timestamp" --> UDP
+    subgraph Target["Máy chủ mẫu (python main.py target)"]
+        TCP["Kênh TCP/TLS<br/>target/tcp_server.py"] --> CORE["Chat nhiều phòng<br/>target/chat.py"]
+        CORE --> AUTH["Xác thực PBKDF2<br/>target/auth.py"]
+        UDP["UDP probe<br/>target/udp_probe.py"]
+    end
 ```
 
-macOS/Linux: thay `Copy-Item` bằng `cp`, `New-Item` bằng `mkdir -p`.
+Máy chủ mẫu có hai bản: **v0** cài sẵn lỗi điển hình (khung quá lớn, slowloris, sai kiểu dữ liệu, JSON lồng sâu...) để công cụ tìm ra,
+và **v1** là bản đã sửa. Demo chính: chạy fuzz lên v0 thấy danh sách lỗi, chạy lại lên v1 thấy sạch (xem [SPEC mục 4](docs/SPEC.md)).
 
-Sau đó trên GitHub bấm **Compare & pull request**, điền mẫu PR, mục **Reviewers** chọn `youngtlee123`.
-Chờ CI `build` xanh **và Tle Approve**, Tle bấm **Merge pull request** (*Create a merge commit*) rồi **Delete branch**. Kiểu merge này giữ nguyên từng commit đứng tên bạn trên `main`.
-Báo cả nhóm để người làm bước tiếp theo `git pull` lại `main`.
+| Thành phần | Công nghệ |
+|------------|-----------|
+| Ngôn ngữ | Python 3.11 trở lên (`asyncio`, `ssl`) |
+| Kênh socket | TCP + TLS 1.3 và UDP, giao thức tự thiết kế ([docs/PROTOCOL.md](docs/PROTOCOL.md)) |
+| Dịch vụ hiện đại | FastAPI: REST + WebSocket |
+| AI | Claude API (SDK `anthropic`), có bộ sinh dự phòng khi không có khóa hoặc AI lỗi |
+| Kiểm thử | pytest, chạy tự động trong GitHub Actions (job `build`) |
 
-Lưu ý:
-- Đặt `git config --global user.name` và `user.email` trùng tài khoản GitHub trước commit đầu tiên, để commit hiện đúng người.
-- `main` thay đổi trong lúc làm: `git fetch` rồi `git merge origin/main`, hoặc bấm **Update branch** trên PR.
-- Không bao giờ commit `.env`, khóa API hay mật khẩu. CI chặn file `.env` và chuỗi giống khóa API.
+## Cài đặt trên máy mới
 
-## 4. Sau khi đủ 9 bước
+Yêu cầu: **Python 3.11 trở lên** và **Git**. Kiểm tra bằng `python --version` (macOS/Linux có thể là `python3`).
 
-1. Mỗi người chạy lại từ đầu theo README trên máy mình (kể cả demo fuzz v0 → v1).
-2. Cả nhóm trả lời 7 câu hỏi ở `docs/SPEC.md` mục 7, chia vai trò R1–R4, rồi theo `docs/TASKS.md`.
-3. Mỗi người tự điền dòng của mình trong bảng thành viên ở `README.md` (một PR nhỏ, thêm một commit cho mỗi người).
+**Bước 1. Lấy mã nguồn** (hoặc giải nén `MANGUON_B16_Nhom8.zip` rồi `cd` vào thư mục):
+
+```bash
+git clone https://github.com/youngtlee123/LTM--Group-8.git
+cd LTM--Group-8
+```
+
+**Bước 2. Tạo môi trường ảo và cài thư viện**
+
+| macOS / Linux | Windows (PowerShell) |
+|---------------|----------------------|
+| `python3 -m venv .venv` | `python -m venv .venv` |
+| `source .venv/bin/activate` | `.venv\Scripts\Activate.ps1` |
+| `pip install -r requirements-dev.txt` | `pip install -r requirements-dev.txt` |
+
+**Bước 3. Tạo file `.env`** rồi mở ra điền `DEMO_PASSWORD` (ít nhất 8 ký tự), và `ANTHROPIC_API_KEY` nếu có:
+
+| macOS / Linux | Windows |
+|---------------|---------|
+| `cp .env.example .env` | `copy .env.example .env` |
+
+**Bước 4. Tạo chứng chỉ TLS và tài khoản mô phỏng** (chạy một lần, kết quả không được commit):
+
+```bash
+python scripts/gen_cert.py                              # -> certs/server.crt, certs/server.key
+python scripts/seed_users.py alice bob carol            # -> data/users.json
+python scripts/seed_users.py --prefix load --count 99   # load01..load99 cho đo tải
+```
+
+**Bước 5. Kiểm tra cài đặt:** `pytest` phải báo toàn bộ test **passed**.
+
+## Biến môi trường
+
+Toàn bộ cấu hình đọc từ `.env` (mẫu ở [`.env.example`](.env.example)). File `.env` nằm trong `.gitignore`, **không bao giờ commit**.
+
+| Biến | Mặc định | Ý nghĩa |
+|------|----------|---------|
+| `TARGET_HOST` | `127.0.0.1` | Máy chủ mẫu: địa chỉ lắng nghe. Công cụ: địa chỉ máy chủ mẫu cần kiểm thử |
+| `TARGET_TCP_PORT`, `TARGET_UDP_PORT` | `9443`, `9444` | Cổng TCP/TLS và UDP của máy chủ mẫu |
+| `TARGET_MODE` | `v1` | `v1` bản đã sửa, `v0` bản có lỗi cài sẵn (chỉ dùng trong lab) |
+| `TLS_CERT`, `TLS_KEY` | `certs/server.crt`, `certs/server.key` | Chứng chỉ và khóa TLS |
+| `USERS_FILE` | `data/users.json` | Tài khoản mô phỏng (mật khẩu đã băm) |
+| `DEMO_PASSWORD` | (trống) | Mật khẩu chung cho tài khoản mô phỏng, đo tải và fuzz |
+| `FUZZ_USER` | `alice` | Tài khoản công cụ fuzz dùng cho ca cần đăng nhập |
+| `AUTH_TIMEOUT`, `IDLE_TIMEOUT` | `10`, `90` | Giây chờ đăng nhập, giây không hoạt động trước khi ngắt |
+| `RATE_PER_SEC`, `RATE_BURST` | `10`, `20` | Giới hạn tốc độ gửi tin mỗi client |
+| `MAX_CONNECTIONS` | `2000` | Số kết nối tối đa máy chủ mẫu nhận |
+| `DASHBOARD_HOST`, `DASHBOARD_PORT` | `127.0.0.1`, `8443` | Địa chỉ dashboard HTTPS/WSS |
+| `MAX_LOAD_CLIENTS` | `1000` | Số client tối đa một đợt chạy qua dashboard |
+| `SPEC_FILE` | `docs/PROTOCOL.md` | Đặc tả AI đọc để sinh ca |
+| `AI_PROVIDER`, `AI_MODEL`, `AI_TIMEOUT` | `auto`, `claude-opus-5-5`, `60` | AI sinh ca; quá hạn hoặc lỗi thì dùng bộ sinh dự phòng |
+| `ANTHROPIC_API_KEY` | (trống) | Khóa API. Bỏ trống thì AI chạy chế độ dự phòng |
+| `SSLKEYLOGFILE` | (tắt) | Chỉ dùng trong lab để Wireshark giải mã TLS khi chụp ảnh |
+
+## Chạy demo
+
+Mở 3 terminal (đều đã kích hoạt `.venv`):
+
+```bash
+# Terminal 1: máy chủ mẫu bản có lỗi (TCP/TLS 9443 + UDP 9444)
+python main.py target --mode v0
+
+# Terminal 2: fuzzing bằng dòng lệnh -> thấy danh sách lỗi (hang, dropped, wrong_reply)
+python -m loadfuzz fuzz
+python -m loadfuzz fuzz --ai          # thêm ca do AI sinh từ docs/PROTOCOL.md
+
+# Dừng terminal 1, chạy bản đã sửa rồi fuzz lại -> 0 lỗi
+python main.py target
+python -m loadfuzz fuzz
+
+# Đo tải
+python -m loadfuzz load --clients 50 --rooms 5 --messages 20
+python -m loadfuzz ramp --steps 50,100,200,500,1000
+python -m loadfuzz udp --clients 50 --packets 200 --interval 0.005
+
+# Terminal 3: dashboard https://127.0.0.1:8443/docs (REST + WebSocket)
+python main.py dashboard
+```
+
+Kết quả mỗi lần chạy in ra màn hình và lưu ở `results/` (JSON, và CSV độ trễ để vẽ biểu đồ).
+Thử tay giao thức: `python -m client.cli --user alice` (lệnh `/join`, `/rooms`, `/history`, `/ping`, `/quit`).
+Thử dashboard bằng curl (chứng chỉ tự ký nên dùng `--cacert`):
+
+```bash
+curl --cacert certs/server.crt https://localhost:8443/api/health
+```
+
+Demo hai máy trong LAN: xem [development.md](development.md#mẹo).
+
+## Kiểm thử và đo tải
+
+```bash
+pytest                          # toàn bộ: giao thức, máy chủ mẫu v0/v1, 60 client TCP, 50 client UDP, fuzz, AI, dashboard
+pytest tests/test_fuzz.py -q    # chỉ chạy một nhóm test
+```
+
+Kế hoạch đo cho trọng tâm báo cáo: [docs/TASKS.md](docs/TASKS.md). Cách chụp Wireshark: [docs/PROTOCOL.md](docs/PROTOCOL.md#10-chụp-wireshark-cho-báo-cáo).
+
+## Cấu trúc thư mục
+
+```text
+LTM--Group-8/
+├── main.py              # Điểm vào: python main.py target | dashboard
+├── common/              # Dùng chung: giao thức (định khung, loại thông điệp, mã lỗi), TLS
+├── target/              # Máy chủ mẫu cần kiểm thử: TCP/TLS chat, UDP probe, xác thực, cấu hình v0/v1
+├── loadfuzz/            # Bộ công cụ: sinh tải TCP/UDP, ca fuzz, chạy fuzz, dòng lệnh (python -m loadfuzz)
+│   └── ai/              # AI sinh ca kiểm thử từ đặc tả, bộ sinh dự phòng, chống prompt injection
+├── dashboard/           # REST + WebSocket để chạy đợt đo và xem tiến độ
+├── client/              # Thư viện client đúng giao thức + client dòng lệnh để thử tay
+├── scripts/             # Tạo chứng chỉ, tạo tài khoản mô phỏng
+├── tests/               # pytest
+├── docs/                # SPEC, PROTOCOL, TASKS, đối chiếu báo cáo, mẫu README.txt cho Drive
+├── data/                # users.json sinh ra khi chạy (không commit)
+├── .github/             # CI (job build), Dependabot, mẫu PR, mẫu issue
+├── .env.example         # Mẫu biến môi trường (copy thành .env)
+├── requirements.txt     # Thư viện chạy
+├── requirements-dev.txt # Thư viện chạy + kiểm thử
+├── CONTRIBUTING.md      # Quy tắc nhóm: nhánh, commit, PR, review
+├── HUONG_DAN_COMMIT.md  # Thứ tự commit bộ khung tuần 1 (mỗi người phần của mình)
+└── development.md       # Ghi chú khi phát triển
+```
+
+Không có trong repo (sinh ra khi chạy, đã nằm trong `.gitignore`): `.env`, `.venv/`, `certs/`, `data/users.json`, `results/`, file `.pcap`, nhật ký AI cá nhân.
+
+## Đáp ứng yêu cầu của giảng viên
+
+| # | Yêu cầu chung | Ở đâu |
+|---|---------------|-------|
+| 1 | Socket, giao thức tự thiết kế, định khung, nhiều client | `common/protocol.py`, `target/tcp_server.py`, `target/udp_probe.py`, `loadfuzz/load.py` |
+| 2 | Dịch vụ hiện đại | `dashboard/app.py` (REST + WebSocket) |
+| 3 | AI có ích, app vẫn chạy khi AI lỗi | `loadfuzz/ai/casegen.py` (bộ sinh dự phòng `spec_fallback_cases`) |
+| 4 | TLS, đăng nhập, khóa trong biến môi trường, chống prompt injection | `common/tls.py`, `target/auth.py`, `.env.example`, `loadfuzz/ai/guard.py` |
+| 5 | Kiểm thử tự động, ảnh Wireshark, ≥ 50 client | `tests/`, CI, `loadfuzz/load.py`, `loadfuzz/udp_load.py`, PROTOCOL mục 10 |
+| 6 | Chỉ dữ liệu mô phỏng, chạy trong mạng lab | `scripts/seed_users.py`; dashboard không nhận địa chỉ đích từ người dùng |
+
+Tài liệu: [SPEC](docs/SPEC.md) · [PROTOCOL](docs/PROTOCOL.md) · [TASKS](docs/TASKS.md) · [Đối chiếu 10 mục báo cáo và 5 thành phần nộp](docs/README.md)
+
+## Thành viên và phân công
+
+| Họ tên | MSSV | GitHub | Vai trò | Phần phụ trách chính |
+|--------|------|--------|---------|----------------------|
+| Đào Lê Thông (nhóm trưởng) | | youngtlee123 | | |
+| Nguyễn Hoàng Phú | | | | |
+| Huỳnh Quốc Thành | | | | |
+| Phùng Minh Thuận | | | | |
+
+Vai trò: **R1** giao thức và máy chủ mẫu (`common/`, `target/`) · **R2** sinh tải và dashboard (`client/`, `loadfuzz/load.py`, `loadfuzz/udp_load.py`, `dashboard/`) ·
+**R3** AI và bảo mật (`loadfuzz/ai/`, `target/auth.py`, TLS) · **R4** fuzzing, đo kiểm, báo cáo (`loadfuzz/mutators.py`, `loadfuzz/fuzz.py`, `tests/`, `docs/`).
+
+Mỗi thành viên đều phải có commit trên GitHub. Mã nguồn có sự hỗ trợ của trợ lý AI; nhóm đặc tả, kiểm chứng
+và giải thích được toàn bộ mã (xem mục 8 báo cáo và nhật ký AI).
+
+## Thông tin nộp bài
+
+| Mục | Giá trị |
+|-----|---------|
+| Nhóm | 8 |
+| Kho GitHub | _(dán link repo)_ |
+| Thư mục Google Drive | _(dán link, để chế độ "Bất kỳ ai có đường liên kết – Người xem")_ |
+| Mã commit cuối | _(điền kết quả `git rev-parse HEAD` lúc đóng gói)_ |
+| Hạn nộp | 23h59 ngày 15/02/2027 |
+
+Đóng gói mã nguồn trùng commit cuối, không kèm `.env`, `.venv`, `certs/`, `data/users.json`, `results/`:
+
+```bash
+git archive --format=zip -o MANGUON_B16_Nhom8.zip HEAD   # chỉ lấy file đã commit
+git rev-parse HEAD                                        # ghi mã này vào README.txt trên Drive
+```
+
+Mẫu `README.txt` cho thư mục Drive: [docs/README_DRIVE_TEMPLATE.txt](docs/README_DRIVE_TEMPLATE.txt).

@@ -1,0 +1,3 @@
+# Tự động yêu cầu Tle review mọi PR (quy tắc nhóm: Tle duyệt rồi mới merge).
+# Không bật "Require review from Code Owners" trong Ruleset, vì PR của chính Tle cần thành viên khác duyệt.
+* @youngtlee123

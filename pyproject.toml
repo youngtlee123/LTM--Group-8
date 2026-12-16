@@ -1,0 +1,10 @@
+[project]
+name = "b16-load-fuzz"
+version = "0.1.0"
+description = "B16 - Bo kiem thu tai va fuzzing cho giao thuc tu thiet ke (do an Lap trinh mang, nhom 8)"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-ra"

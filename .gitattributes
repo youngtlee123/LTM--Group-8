@@ -1,0 +1,4 @@
+# Chuẩn hoá xuống dòng giữa Windows / macOS / Linux
+* text=auto
+*.sh text eol=lf
+*.bat text eol=crlf
