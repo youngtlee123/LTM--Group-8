@@ -1,0 +1,60 @@
+import asyncio
+import pytest
+from fastapi.testclient import TestClient
+
+from dashboard.app import create_app
+from loadfuzz.load import percentile
+from loadfuzz.udp_load import run_udp_load
+
+
+def test_percentile_bounds() -> None:
+    vals = [10.0, 20.0, 30.0, 40.0, 50.0]
+    assert percentile([], 95) == 0.0
+    assert percentile(vals, 50) == 30.0
+    assert percentile(vals, 99) == 50.0
+
+
+@pytest.mark.asyncio
+async def test_udp_load_loopback() -> None:
+    loop = asyncio.get_running_loop()
+
+    class EchoProtocol(asyncio.DatagramProtocol):
+        def __init__(self) -> None:
+            self.transport = None
+
+        def connection_made(self, transport) -> None:  # type: ignore[override]
+            self.transport = transport
+
+        def datagram_received(self, data: bytes, addr) -> None:  # type: ignore[override]
+            if self.transport:
+                self.transport.sendto(data, addr)
+
+    transport, _ = await loop.create_datagram_endpoint(EchoProtocol, local_addr=("127.0.0.1", 0))
+    try:
+        port = transport.get_extra_info("sockname")[1]
+        metrics = await run_udp_load("127.0.0.1", port, packets=5, interval_s=0, timeout_s=0.2)
+        assert metrics.total_requests == 5
+        assert metrics.errors == 0
+    finally:
+        transport.close()
+
+
+def test_dashboard_run_and_ws(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEMO_USER", "tester")
+    monkeypatch.setenv("DEMO_PASSWORD", "secret123")
+    app = create_app()
+    with TestClient(app) as client:
+        resp = client.post("/api/auth/login", json={"username": "tester", "password": "secret123"})
+        assert resp.status_code == 200
+        assert "access_token" in resp.json()
+
+        created = client.post("/api/runs", json={"mode": "load", "clients": 10})
+        assert created.status_code == 202
+        run_id = created.json()["run_id"]
+
+        with client.websocket_connect(f"/ws/runs/{run_id}") as ws:
+            msg = ws.receive_json()
+            assert msg["run_id"] == run_id
+
+        detail = client.get(f"/api/runs/{run_id}")
+        assert detail.status_code == 200
