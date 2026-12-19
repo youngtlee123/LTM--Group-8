@@ -19,6 +19,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # cần lịch sử main để so số test và tìm file mới
 
       - uses: actions/setup-python@v5
         with:
@@ -33,6 +35,18 @@ jobs:
         run: |
           test ! -f .env || (echo ".env must not be committed" && exit 1)
           ! git grep -nE 'sk-ant-[A-Za-z0-9_-]{20,}' -- . ':!tests/*'
+
+      - name: Check code quality (empty files, duplicate code, misplaced files, test count)
+        # Chặn: file .py rỗng/chỉ comment, file 0 byte, .py ở gốc repo (trừ main.py),
+        # file/khối code copy trùng, file mới trùng tên module đã có, số test giảm so với main.
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ -n "$BASE_REF" ]; then
+            python scripts/check_quality.py --base "origin/$BASE_REF"
+          else
+            python scripts/check_quality.py
+          fi
 
       - name: Run tests (protocol, target v0/v1, 60 TCP + 50 UDP clients, fuzzing, AI fallback, dashboard)
         # Mã thoát 5 = chưa có test nào (bước commit đầu tiên): vẫn tính là qua.
