@@ -1,0 +1,106 @@
+"""Dòng lệnh: python -m loadfuzz load | ramp | udp
+
+(Lệnh `fuzz` và `gen` do bộ fuzz và phần AI thêm vào khi các PR đó được merge.)
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import sys
+
+from .load import DEFAULT_USERS, run_load, run_ramp
+from .settings import Settings
+from .stats import fmt_latency, save_results
+from .udp_load import run_udp
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="python -m loadfuzz", description="B16: sinh tải TCP/TLS và UDP")
+    p.add_argument("--host", help="địa chỉ máy chủ mẫu (mặc định TARGET_HOST)")
+    p.add_argument("--server-name", help="tên kiểm tra chứng chỉ (mặc định = host)")
+    p.add_argument("--out", default="results", help="thư mục lưu kết quả (mặc định results/)")
+    p.add_argument("--no-save", action="store_true", help="không ghi file kết quả")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    a = sub.add_parser("load", help="nhiều client gửi tin cùng lúc")
+    a.add_argument("--clients", type=int, default=50)
+    a.add_argument("--rooms", type=int, default=5)
+    a.add_argument("--messages", type=int, default=20, help="số tin mỗi client")
+    a.add_argument("--interval", type=float, default=0.15, help="giây giữa hai tin (>= 0.1 để không bị 429)")
+    a.add_argument("--users", type=int, default=DEFAULT_USERS, help="số tài khoản load01.. đã tạo")
+
+    b = sub.add_parser("ramp", help="tăng dần số kết nối, tìm ngưỡng")
+    b.add_argument("--steps", default="50,100,200,500,1000", help="danh sách số kết nối, cách nhau bằng dấu phẩy")
+    b.add_argument("--threshold", type=float, default=0.99, help="dừng khi tỷ lệ thành công thấp hơn mức này")
+    b.add_argument("--users", type=int, default=DEFAULT_USERS)
+
+    c = sub.add_parser("udp", help="gửi gói UDP, đo RTT và mất gói")
+    c.add_argument("--clients", type=int, default=50)
+    c.add_argument("--packets", type=int, default=200, help="số gói mỗi client")
+    c.add_argument("--interval", type=float, default=0.005, help="giây giữa hai gói")
+    return p
+
+
+def _settings(args: argparse.Namespace) -> Settings:
+    s = Settings.from_env()
+    if args.host:
+        s.host = args.host
+    if args.server_name:
+        s.server_name = args.server_name
+    return s
+
+
+def print_load(r: dict) -> None:
+    print(f"Kết nối: {r['connected']}/{r['params']['clients']}  lỗi: {r['connect_failures'] or '-'}")
+    print(f"Bắt tay TLS: {fmt_latency(r['connect_ms'])}")
+    print(f"Đăng nhập:   {fmt_latency(r['auth_ms'])}")
+    print(f"Tin gửi {r['sent']}, ACK {r['acked']}, lỗi máy chủ: {r['server_errors'] or '-'}")
+    print(f"Giao tin: {r['delivered']}/{r['expected_deliveries']} = {r['delivery_rate']:.2%}")
+    print(f"Thông lượng: {r['throughput_msgs_per_s']} tin/s gửi, {r['deliveries_per_s']} tin/s phát tán")
+    print(f"Độ trễ ACK:      {fmt_latency(r['ack_rtt_ms'])}")
+    print(f"Độ trễ phát tán: {fmt_latency(r['broadcast_latency_ms'])}")
+
+
+def print_ramp(r: dict) -> None:
+    for s in r["steps"]:
+        print(f"{s['connections']:>5} kết nối: {s['success_rate']:.1%} ok, kết nối {fmt_latency(s['connect_ms'])}")
+    if r["stopped_at"]:
+        print(f"Dừng ở {r['stopped_at']} kết nối. Tối đa ổn định: {r['max_ok_connections']}. Nguyên nhân: {r['limit_reason']}")
+    else:
+        print(f"Không chạm ngưỡng. Tối đa đã thử: {r['max_ok_connections']} kết nối")
+
+
+def print_udp(r: dict) -> None:
+    print(f"Gửi {r['sent']}, nhận {r['received']}, mất {r['lost']} ({r['loss_rate']:.2%}), "
+          f"trùng {r['duplicates']}, sai thứ tự {r['out_of_order']}")
+    print(f"Thông lượng: {r['throughput_pkts_per_s']} gói/s")
+    print(f"RTT: {fmt_latency(r['rtt_ms'])}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    settings = _settings(args)
+    if args.command in ("load", "ramp") and not settings.password:
+        print("Thiếu DEMO_PASSWORD trong .env", file=sys.stderr)
+        return 2
+    log = lambda m: print(m, flush=True)  # noqa: E731
+    if args.command == "load":
+        result = asyncio.run(run_load(settings, args.clients, args.rooms, args.messages, args.interval,
+                                      args.users, progress=log))
+        print_load(result)
+    elif args.command == "ramp":
+        steps = [int(x) for x in args.steps.split(",") if x.strip()]
+        result = asyncio.run(run_ramp(settings, steps, args.users, args.threshold, progress=log))
+        print_ramp(result)
+    else:
+        result = asyncio.run(run_udp(settings, args.clients, args.packets, args.interval))
+        print_udp(result)
+    lat = result.pop("_latencies_ms", [])
+    if not args.no_save:
+        print(f"Đã lưu: {save_results(args.command, result, lat, args.out)}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
