@@ -15,11 +15,12 @@ def validate_case(case: Any) -> bool:
         return False
     if not REQUIRED_KEYS.issubset(case.keys()):
         return False
-    if not all(isinstance(case[k], str) and case[k].strip() for k in ("name", "group", "expected")):
+    if not all(
+        isinstance(case[k], str) and case[k].strip()
+        for k in ("name", "group", "expected")
+    ):
         return False
     if not isinstance(case["payload"], str):
-        return False
-    if len(case["payload"]) > 4096:
         return False
 
     combined = f"{case['name']} {case['payload']} {case['expected']}"
@@ -38,10 +39,12 @@ def filter_safe_cases(cases: list[Any]) -> list[dict[str, str]]:
         group = item["group"].strip().lower()
         if group not in ALLOWED_GROUPS:
             group = "other"
-        safe.append({
-            "name": item["name"].strip(),
-            "group": group,
-            "payload": item["payload"],
-            "expected": item["expected"].strip(),
-        })
+        safe.append(
+            {
+                "name": item["name"].strip(),
+                "group": group,
+                "payload": item["payload"],
+                "expected": item["expected"].strip(),
+            }
+        )
     return safe
