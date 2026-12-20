@@ -1,5 +1,6 @@
 import json
 import os
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -13,7 +14,7 @@ FALLBACK_CASES: list[dict[str, str]] = [
         "name": "send_missing_room",
         "group": "malformed",
         "payload": json.dumps(
-            {"v": 1, "id": "fuzz-1", "type": "SEND", "data": {"text": "hello"}}
+            {"v": 1, "id": 1, "type": "SEND", "data": {"text": "hello"}}
         ),
         "expected": "400",
     },
@@ -23,7 +24,7 @@ FALLBACK_CASES: list[dict[str, str]] = [
         "payload": json.dumps(
             {
                 "v": 999,
-                "id": "fuzz-2",
+                "id": 2,
                 "type": "SEND",
                 "data": {"room": "general", "text": "hi"},
             }
@@ -36,7 +37,7 @@ FALLBACK_CASES: list[dict[str, str]] = [
         "payload": json.dumps(
             {
                 "v": 1,
-                "id": "fuzz-3",
+                "id": 3,
                 "type": "SEND",
                 "data": {"room": "secret", "text": "ping"},
             }
@@ -49,7 +50,7 @@ FALLBACK_CASES: list[dict[str, str]] = [
         "payload": json.dumps(
             {
                 "v": 1,
-                "id": "fuzz-4",
+                "id": 4,
                 "type": "SEND",
                 "data": {"room": "general", "text": OVERSIZE_TEXT},
             }
@@ -58,16 +59,29 @@ FALLBACK_CASES: list[dict[str, str]] = [
     },
 ]
 
-GEMINI_ENDPOINT = (
-    "https://generativelanguage.googleapis.com/v1beta/models/"
-    "gemini-2.0-flash:generateContent"
-)
+
+def _build_default_prompt() -> str:
+    spec = Path("docs/PROTOCOL.md").read_text(encoding="utf-8")
+    return (
+        "Đọc đặc tả giao thức dưới đây và sinh 10 ca dữ liệu sai. "
+        "Chỉ trả về một mảng JSON, mỗi phần tử có name, group, payload, expected.\n\n"
+        + spec
+    )
 
 
-def _call_gemini(prompt: str, api_key: str, timeout: float = 10.0) -> list[Any]:
-    """Gọi Gemini API qua httpx và parse mảng JSON các ca fuzz."""
+def _call_gemini(
+    prompt: str,
+    api_key: str,
+    model: str,
+    timeout: float,
+) -> list[Any]:
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{model}:generateContent"
+    )
     response = httpx.post(
-        f"{GEMINI_ENDPOINT}?key={api_key}",
+        url,
+        headers={"x-goog-api-key": api_key},
         json={"contents": [{"parts": [{"text": prompt}]}]},
         timeout=timeout,
     )
@@ -85,21 +99,24 @@ def _call_gemini(prompt: str, api_key: str, timeout: float = 10.0) -> list[Any]:
 
 
 def generate_fuzz_cases(
-    prompt: str = "Generate protocol fuzz cases for SEND messages",
+    prompt: str | None = None,
     api_key: str | None = None,
-    timeout: float = 10.0,
+    timeout: float | None = None,
 ) -> list[dict[str, str]]:
     """Sinh ca fuzz bằng Gemini API; fallback về FALLBACK_CASES khi lỗi hoặc không có key."""
     key = api_key if api_key is not None else os.getenv("GEMINI_API_KEY", "").strip()
     if not key:
         return filter_safe_cases(FALLBACK_CASES)
 
+    model = os.getenv("AI_MODEL", "gemini-2.0-flash")
+    req_timeout = timeout if timeout is not None else float(os.getenv("AI_TIMEOUT", "60"))
+    final_prompt = prompt if prompt is not None else _build_default_prompt()
+
     try:
-        raw_cases = _call_gemini(prompt, key, timeout=timeout)
+        raw_cases = _call_gemini(final_prompt, key, model=model, timeout=req_timeout)
     except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
         return filter_safe_cases(FALLBACK_CASES)
 
     safe_cases = filter_safe_cases(raw_cases)
     if not safe_cases:
-        return filter_safe_cases(FALLBACK_CASES)
-    return safe_cases
+        return filter_safe_cases(FALLBACK_
