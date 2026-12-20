@@ -8,6 +8,7 @@ import httpx
 from loadfuzz.ai.guard import filter_safe_cases
 
 OVERSIZE_TEXT = "A" * (65 * 1024)  # Vượt 64 KiB
+SPEC_PATH = Path(__file__).resolve().parents[2] / "docs" / "PROTOCOL.md"
 
 FALLBACK_CASES: list[dict[str, str]] = [
     {
@@ -55,13 +56,13 @@ FALLBACK_CASES: list[dict[str, str]] = [
                 "data": {"room": "general", "text": OVERSIZE_TEXT},
             }
         ),
-        "expected": "413",
+        "expected": "413 +closed",
     },
 ]
 
 
 def _build_default_prompt() -> str:
-    spec = Path("docs/PROTOCOL.md").read_text(encoding="utf-8")
+    spec = SPEC_PATH.read_text(encoding="utf-8")
     return (
         "Đọc đặc tả giao thức dưới đây và sinh 10 ca dữ liệu sai. "
         "Chỉ trả về một mảng JSON, mỗi phần tử có name, group, payload, expected.\n\n"
@@ -108,13 +109,13 @@ def generate_fuzz_cases(
     if not key:
         return filter_safe_cases(FALLBACK_CASES)
 
-    model = os.getenv("AI_MODEL", "gemini-2.0-flash")
+    model = os.getenv("AI_MODEL", "gemini-2.5-flash")
     req_timeout = timeout if timeout is not None else float(os.getenv("AI_TIMEOUT", "60"))
-    final_prompt = prompt if prompt is not None else _build_default_prompt()
 
     try:
+        final_prompt = prompt if prompt is not None else _build_default_prompt()
         raw_cases = _call_gemini(final_prompt, key, model=model, timeout=req_timeout)
-    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
+    except (OSError, httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
         return filter_safe_cases(FALLBACK_CASES)
 
     safe_cases = filter_safe_cases(raw_cases)

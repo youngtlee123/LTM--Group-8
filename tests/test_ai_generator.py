@@ -29,7 +29,7 @@ def test_fallback_when_no_api_key(monkeypatch):
     cases = generate_fuzz_cases()
     assert len(cases) == len(FALLBACK_CASES)
     assert any(len(c["payload"]) > 64 * 1024 for c in cases)
-    assert {c["expected"] for c in cases}.issubset({"400", "401", "413"})
+    assert {c["expected"] for c in cases}.issubset({"400", "401", "413 +closed"})
 
 
 def test_ai_returns_valid_cases(monkeypatch):
