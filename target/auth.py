@@ -1,39 +1,43 @@
 import asyncio
+import base64
 import hashlib
 import hmac
 import json
-import os
 import secrets
 import time
 from pathlib import Path
 
+from common.protocol import ErrorCode, ProtocolError
 
-def hash_password(password: str, iterations: int = 100_000) -> str:
-    salt = os.urandom(16)
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
-    return f"pbkdf2_sha256${iterations}${salt.hex()}${dk.hex()}"
+ITERATIONS = 100_000
+
+
+def hash_password(password: str, salt: bytes | None = None) -> str:
+    salt_bytes = salt if salt is not None else secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt_bytes, ITERATIONS)
+    return (
+        f"pbkdf2_sha256${ITERATIONS}$"
+        f"{base64.b64encode(salt_bytes).decode('ascii')}$"
+        f"{base64.b64encode(dk).decode('ascii')}"
+    )
 
 
 def verify_password(password: str, stored_hash: str) -> bool:
     try:
-        algo, iter_str, salt_hex, hash_hex = stored_hash.split("$")
+        algo, iter_str, salt_b64, dk_b64 = stored_hash.split("$")
         if algo != "pbkdf2_sha256":
             return False
         iterations = int(iter_str)
-        salt = bytes.fromhex(salt_hex)
-        expected = bytes.fromhex(hash_hex)
-    except ValueError:
+        salt = base64.b64decode(salt_b64.encode("ascii"))
+        expected_dk = base64.b64decode(dk_b64.encode("ascii"))
+    except (ValueError, TypeError):
         return False
 
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
-    return hmac.compare_digest(dk, expected)
+    actual_dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
+    return hmac.compare_digest(actual_dk, expected_dk)
 
 
-class AuthError(Exception):
-    def __init__(self, code: int, message: str) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
+_DUMMY = hash_password("dummy")
 
 
 class AuthService:
@@ -41,56 +45,57 @@ class AuthService:
         self,
         users: dict[str, str],
         max_attempts: int = 5,
-        lockout_seconds: int = 300,
-        token_ttl: int = 3600,
+        lockout_seconds: float = 60.0,
+        token_ttl: float = 3600.0,
     ) -> None:
-        self.users = dict(users)
-        self.max_attempts = max_attempts
-        self.lockout_seconds = lockout_seconds
-        self.token_ttl = token_ttl
+        self._users = dict(users)
+        self._max_attempts = max_attempts
+        self._lockout_seconds = lockout_seconds
+        self._token_ttl = token_ttl
         self._failed_attempts: dict[str, int] = {}
         self._locked_until: dict[str, float] = {}
         self._tokens: dict[str, tuple[str, float]] = {}
 
     @classmethod
-    def from_file(cls, path: str | Path, **kwargs) -> "AuthService":
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    def from_file(cls, path: str | Path = "data/users.json", **kwargs) -> "AuthService":
+        users_path = Path(path)
+        data = json.loads(users_path.read_text(encoding="utf-8"))
         return cls(data, **kwargs)
 
     async def login(self, username: str, password: str) -> str:
-        now = time.time()
+        now = time.monotonic()
         locked_until = self._locked_until.get(username, 0.0)
         if now < locked_until:
-            raise AuthError(423, "Tài khoản đang bị khóa tạm thời")
+            raise ProtocolError(ErrorCode.LOCKED, "too many failed attempts")
 
-        stored_hash = self.users.get(username)
-        is_valid = False
-        if stored_hash is not None:
-            is_valid = await asyncio.to_thread(verify_password, password, stored_hash)
+        stored_hash = self._users.get(username)
+        ok = await asyncio.to_thread(verify_password, password, stored_hash or _DUMMY)
+        is_valid = stored_hash is not None and ok
 
         if not is_valid:
             attempts = self._failed_attempts.get(username, 0) + 1
+            if attempts >= self._max_attempts:
+                self._failed_attempts[username] = 0
+                self._locked_until[username] = now + self._lockout_seconds
+                raise ProtocolError(ErrorCode.LOCKED, "too many failed attempts")
             self._failed_attempts[username] = attempts
-            if attempts >= self.max_attempts:
-                self._locked_until[username] = now + self.lockout_seconds
-                raise AuthError(423, "Sai mật khẩu quá 5 lần, tài khoản đã bị khóa")
-            raise AuthError(403, "Sai tên đăng nhập hoặc mật khẩu")
+            raise ProtocolError(ErrorCode.AUTH_FAILED, "invalid username or password")
 
         self._failed_attempts.pop(username, None)
         self._locked_until.pop(username, None)
-        return self.issue_token(username)
+        return username
 
     def issue_token(self, username: str) -> str:
         token = secrets.token_urlsafe(32)
-        self._tokens[token] = (username, time.time() + self.token_ttl)
+        self._tokens[token] = (username, time.monotonic() + self._token_ttl)
         return token
 
     def resolve_token(self, token: str) -> str | None:
-        info = self._tokens.get(token)
-        if info is None:
+        entry = self._tokens.get(token)
+        if entry is None:
             return None
-        username, expires_at = info
-        if time.time() > expires_at:
+        username, expires_at = entry
+        if time.monotonic() > expires_at:
             self._tokens.pop(token, None)
             return None
         return username

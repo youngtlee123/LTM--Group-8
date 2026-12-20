@@ -6,8 +6,9 @@ import pytest
 from cryptography import x509
 from cryptography.x509.oid import ExtensionOID
 
+from common.protocol import ErrorCode, ProtocolError
 from scripts.gen_cert import generate
-from target.auth import AuthError, AuthService, hash_password, verify_password
+from target.auth import AuthService, hash_password, verify_password
 from target.config import Config, load_env_file
 
 
@@ -35,57 +36,56 @@ def test_hash_password_unique_salt():
 def test_auth_service_login_success():
     users = {"alice": hash_password("pw123")}
     svc = AuthService(users)
-    token = asyncio.run(svc.login("alice", "pw123"))
-    assert isinstance(token, str) and len(token) > 10
-    assert svc.resolve_token(token) == "alice"
+    result = asyncio.run(svc.login("alice", "pw123"))
+    assert result == "alice"
 
 
-def test_auth_service_login_wrong_password_403():
+def test_auth_service_login_wrong_password():
     users = {"alice": hash_password("pw123")}
     svc = AuthService(users)
-    with pytest.raises(AuthError) as exc:
+    with pytest.raises(ProtocolError) as exc:
         asyncio.run(svc.login("alice", "bad"))
-    assert exc.value.code == 403
+    assert exc.value.code == ErrorCode.AUTH_FAILED
 
 
-def test_auth_service_login_unknown_user_403():
+def test_auth_service_login_unknown_user():
     svc = AuthService({})
-    with pytest.raises(AuthError) as exc:
+    with pytest.raises(ProtocolError) as exc:
         asyncio.run(svc.login("ghost", "bad"))
-    assert exc.value.code == 403
+    assert exc.value.code == ErrorCode.AUTH_FAILED
 
 
-def test_auth_service_lockout_after_5_failures_423():
+def test_auth_service_lockout_after_5_failures():
     users = {"alice": hash_password("pw123")}
     svc = AuthService(users, max_attempts=5, lockout_seconds=60)
     for _ in range(4):
-        with pytest.raises(AuthError) as exc:
+        with pytest.raises(ProtocolError) as exc:
             asyncio.run(svc.login("alice", "wrong"))
-        assert exc.value.code == 403
+        assert exc.value.code == ErrorCode.AUTH_FAILED
 
-    with pytest.raises(AuthError) as exc:
+    with pytest.raises(ProtocolError) as exc:
         asyncio.run(svc.login("alice", "wrong"))
-    assert exc.value.code == 423
+    assert exc.value.code == ErrorCode.LOCKED
 
 
 def test_auth_service_locked_even_with_correct_password():
     users = {"alice": hash_password("pw123")}
     svc = AuthService(users, max_attempts=5, lockout_seconds=60)
     for _ in range(5):
-        with pytest.raises(AuthError):
+        with pytest.raises(ProtocolError):
             asyncio.run(svc.login("alice", "wrong"))
 
-    with pytest.raises(AuthError) as exc:
+    with pytest.raises(ProtocolError) as exc:
         asyncio.run(svc.login("alice", "pw123"))
-    assert exc.value.code == 423
+    assert exc.value.code == ErrorCode.LOCKED
 
 
 def test_auth_service_from_file(tmp_path: Path):
     users_file = tmp_path / "users.json"
     users_file.write_text(json.dumps({"bob": hash_password("bobpw")}), encoding="utf-8")
     svc = AuthService.from_file(users_file)
-    token = asyncio.run(svc.login("bob", "bobpw"))
-    assert svc.resolve_token(token) == "bob"
+    result = asyncio.run(svc.login("bob", "bobpw"))
+    assert result == "bob"
 
 
 def test_issue_and_resolve_token():
@@ -107,25 +107,28 @@ def test_resolve_expired_token_returns_none():
 
 def test_load_env_file(tmp_path: Path, monkeypatch):
     env_file = tmp_path / ".env"
-    env_file.write_text("TEST_PORT=9999\n# comment\nTEST_HOST=0.0.0.0\n", encoding="utf-8")
-    monkeypatch.delenv("TEST_PORT", raising=False)
-    monkeypatch.delenv("TEST_HOST", raising=False)
+    env_file.write_text("TARGET_TCP_PORT=9999\n# comment\nTARGET_HOST=0.0.0.0\n", encoding="utf-8")
+    monkeypatch.delenv("TARGET_TCP_PORT", raising=False)
+    monkeypatch.delenv("TARGET_HOST", raising=False)
     loaded = load_env_file(env_file)
-    assert loaded["TEST_PORT"] == "9999"
-    assert loaded["TEST_HOST"] == "0.0.0.0"
+    assert loaded["TARGET_TCP_PORT"] == "9999"
+    assert loaded["TARGET_HOST"] == "0.0.0.0"
 
 
 def test_config_from_env_defaults(tmp_path: Path, monkeypatch):
-    monkeypatch.delenv("SERVER_PORT", raising=False)
+    for var in ("TARGET_HOST", "TARGET_TCP_PORT", "TARGET_UDP_PORT", "TARGET_MODE"):
+        monkeypatch.delenv(var, raising=False)
     cfg = Config.from_env(env_file=tmp_path / "missing.env")
     assert cfg.host == "127.0.0.1"
-    assert cfg.port == 8443
+    assert cfg.tcp_port == 9443
+    assert cfg.udp_port == 9444
+    assert cfg.strict is True
 
 
-def test_config_strict_requires_gemini_key(tmp_path: Path, monkeypatch):
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    with pytest.raises(ValueError):
-        Config.from_env(env_file=tmp_path / "missing.env", strict=True)
+def test_config_strict_false_in_v0(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("TARGET_MODE", "v0")
+    cfg = Config.from_env(env_file=tmp_path / "missing.env")
+    assert cfg.strict is False
 
 
 def test_gen_cert_creates_valid_san(tmp_path: Path):
