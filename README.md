@@ -54,7 +54,7 @@ và **v1** là bản đã sửa. Demo chính: chạy fuzz lên v0 thấy danh s�
 | Ngôn ngữ | Python 3.11 trở lên (`asyncio`, `ssl`) |
 | Kênh socket | TCP + TLS 1.3 và UDP, giao thức tự thiết kế ([docs/PROTOCOL.md](docs/PROTOCOL.md)) |
 | Dịch vụ hiện đại | FastAPI: REST + WebSocket |
-| AI | Claude API (SDK `anthropic`), có bộ sinh dự phòng khi không có khóa hoặc AI lỗi |
+| AI | Google Gemini API (gọi bằng `httpx`), có bộ sinh dự phòng khi không có khóa hoặc AI lỗi |
 | Kiểm thử | pytest, chạy tự động trong GitHub Actions (job `build`) |
 
 ## Cài đặt trên máy mới
@@ -76,7 +76,7 @@ cd LTM--Group-8
 | `source .venv/bin/activate` | `.venv\Scripts\Activate.ps1` |
 | `pip install -r requirements-dev.txt` | `pip install -r requirements-dev.txt` |
 
-**Bước 3. Tạo file `.env`** rồi mở ra điền `DEMO_PASSWORD` (ít nhất 8 ký tự), và `ANTHROPIC_API_KEY` nếu có:
+**Bước 3. Tạo file `.env`** rồi mở ra điền `DEMO_PASSWORD` (ít nhất 8 ký tự), và `GEMINI_API_KEY` nếu có (lấy miễn phí ở aistudio.google.com):
 
 | macOS / Linux | Windows |
 |---------------|---------|
@@ -111,8 +111,8 @@ Toàn bộ cấu hình đọc từ `.env` (mẫu ở [`.env.example`](.env.examp
 | `DASHBOARD_HOST`, `DASHBOARD_PORT` | `127.0.0.1`, `8443` | Địa chỉ dashboard HTTPS/WSS |
 | `MAX_LOAD_CLIENTS` | `1000` | Số client tối đa một đợt chạy qua dashboard |
 | `SPEC_FILE` | `docs/PROTOCOL.md` | Đặc tả AI đọc để sinh ca |
-| `AI_PROVIDER`, `AI_MODEL`, `AI_TIMEOUT` | `auto`, `claude-opus-5-5`, `60` | AI sinh ca; quá hạn hoặc lỗi thì dùng bộ sinh dự phòng |
-| `ANTHROPIC_API_KEY` | (trống) | Khóa API. Bỏ trống thì AI chạy chế độ dự phòng |
+| `AI_PROVIDER`, `AI_MODEL`, `AI_TIMEOUT` | `gemini`, `gemini-2.5-flash`, `60` | AI sinh ca; quá hạn hoặc lỗi thì dùng bộ sinh dự phòng |
+| `GEMINI_API_KEY` | (trống) | Khóa API. Bỏ trống thì AI chạy chế độ dự phòng |
 | `SSLKEYLOGFILE` | (tắt) | Chỉ dùng trong lab để Wireshark giải mã TLS khi chụp ảnh |
 
 ## Chạy demo

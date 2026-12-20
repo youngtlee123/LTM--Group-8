@@ -85,6 +85,12 @@ async def run(args, client_factory=ChatClient) -> None:
 
 
 def main(argv=None, client_factory=ChatClient) -> None:
+    try:  # doc CHAT_USER, CHAT_CAFILE, CHAT_PASSWORD tu .env neu co
+        from dotenv import load_dotenv
+
+        load_dotenv()
+    except ImportError:
+        pass
     args = build_parser().parse_args(argv)
     if not args.user:
         sys.exit("Thiếu --user hoặc biến CHAT_USER")
