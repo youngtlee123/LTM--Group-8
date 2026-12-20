@@ -34,9 +34,13 @@ def main() -> None:
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    data = {u: hash_password(password) for u in usernames}
+    data: dict[str, str] = {}
+    if out_path.exists():
+        data = json.loads(out_path.read_text(encoding="utf-8"))
+    for u in usernames:
+        data[u] = hash_password(password)
     out_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    print(f"Seeded {len(data)} users to {out_path}")
+    print(f"Seeded {len(usernames)} users to {out_path} (total {len(data)})")
 
 
 if __name__ == "__main__":

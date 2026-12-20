@@ -59,6 +59,10 @@ class Config:
             tls_key=os.getenv("TLS_KEY", "certs/server.key"),
             users_file=os.getenv("USERS_FILE", "data/users.json"),
             default_rooms=rooms or ["general", "dev", "random"],
+            allow_create_rooms=os.getenv("ALLOW_CREATE_ROOMS", "1") not in ("0", "false", "False"),
             auth_timeout=float(os.getenv("AUTH_TIMEOUT", "10.0")),
+            idle_timeout=float(os.getenv("IDLE_TIMEOUT", "90.0")),
+            rate_per_sec=float(os.getenv("RATE_PER_SEC", "10.0")),
+            rate_burst=int(os.getenv("RATE_BURST", "20")),
             max_connections=int(os.getenv("MAX_CONNECTIONS", "2000")),
         )
