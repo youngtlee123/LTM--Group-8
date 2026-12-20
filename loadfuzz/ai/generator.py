@@ -119,4 +119,5 @@ def generate_fuzz_cases(
 
     safe_cases = filter_safe_cases(raw_cases)
     if not safe_cases:
-        return filter_safe_cases(FALLBACK_
+        return filter_safe_cases(FALLBACK_CASES)
+    return safe_cases
