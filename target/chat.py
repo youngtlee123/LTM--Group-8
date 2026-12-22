@@ -221,7 +221,8 @@ class ChatService:
     def _send(self, session: Session, data: dict, id_: int | None) -> None:
         room = self._member_room(session, data.get("room"))
         text = require_str(data, "text", 2000)
-        if not session.bucket.allow():
+        # v0: không giới hạn tốc độ gửi tin, một client spam làm ngập cả phòng (lỗi cài sẵn L7).
+        if self.cfg.strict and not session.bucket.allow():
             raise ProtocolError(ErrorCode.RATE_LIMITED, "slow down")
         item = self.post_message(session.username, room, text, data.get("client_ts"))
         session.push(make(T.ACK, {"room": room.name, "msg_id": item["msg_id"], "server_ts": item["server_ts"]}, id_))

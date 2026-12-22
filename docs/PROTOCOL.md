@@ -115,6 +115,7 @@ Mã nguồn: [`target/udp_probe.py`](../target/udp_probe.py), công cụ đo: [`
 - Client gửi với `flags = 0`; máy chủ trả lại nguyên gói với `flags = 0x01` (ECHO).
 - Gói sai độ dài, sai `magic`/`ver`, hoặc đã có cờ ECHO: **bỏ, không trả lời** (tránh bị dùng để khuếch đại hoặc tạo vòng lặp), đếm vào `malformed`.
 - Client tự tính: RTT = thời điểm nhận − `client_ts_us`; mất gói = `seq` không quay về; trùng = `seq` nhận hai lần; sai thứ tự = `seq` nhỏ hơn `seq` lớn nhất đã nhận.
+- Fuzz kênh UDP: `python -m loadfuzz udp-fuzz` ([`loadfuzz/udp_fuzz.py`](../loadfuzz/udp_fuzz.py)), 16 ca: sai độ dài, sai định dạng, cờ ECHO (vòng lặp), gói 65 000 byte, 2000 gói rác dồn dập. Kỳ vọng: không trả lời gói sai và vẫn ECHO gói đúng ngay sau mỗi ca.
 - UDP không bọc TLS: gói chỉ chứa số thứ tự và thời điểm, không có dữ liệu bí mật (ghi rõ trong mục 6 báo cáo; DTLS là hướng phát triển).
 
 ## 7. Cách công cụ phân loại phản ứng khi fuzzing
