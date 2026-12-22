@@ -14,6 +14,7 @@ from typing import Any
 
 from common import protocol as P
 
+from .server_monitor import ServerMonitor, find_server_pid
 from .session import ServerError, Session, error_key, make_ssl_context
 from .settings import Settings
 from .stats import summarize
@@ -224,11 +225,15 @@ async def _open_many(settings: Settings, ctx, n: int, users: int, concurrency: i
 
 async def run_ramp(settings: Settings, steps: list[int], users: int = DEFAULT_USERS, threshold: float = 0.99,
                    hold: float = 0.5, concurrency: int = CONNECT_CONCURRENCY, timeout: float = 20.0,
-                   progress=None) -> dict[str, Any]:
+                   progress=None, server_pid: int | None = None) -> dict[str, Any]:
     """Tăng dần số kết nối đồng thời theo `steps`; dừng ở bước đầu tiên có tỷ lệ thành công < `threshold`.
 
     Thành công = bắt tay TLS + AUTH + PING/PONG xong và kết nối vẫn mở. Mỗi bước mở lại từ đầu.
+    CPU/RAM của máy chủ mẫu được ghi theo từng bước khi nó chạy cùng máy (hoặc truyền server_pid).
     """
+    pid = server_pid or find_server_pid(settings.host, settings.tcp_port)
+    if progress and pid is None:
+        progress("không thấy tiến trình máy chủ trên máy này: bỏ qua CPU/RAM")
     fd_limit = raise_fd_limit()
     ctx = make_ssl_context(settings.cafile)
     results: list[dict[str, Any]] = []
@@ -236,10 +241,11 @@ async def run_ramp(settings: Settings, steps: list[int], users: int = DEFAULT_US
     stopped_at = None
     reason = ""
     for n in steps:
-        t0 = time.perf_counter()
-        alive, connect_ms, errors = await _open_many(settings, ctx, n, users, concurrency, timeout)
-        elapsed = time.perf_counter() - t0
-        await asyncio.sleep(hold)
+        async with ServerMonitor(pid) as monitor:
+            t0 = time.perf_counter()
+            alive, connect_ms, errors = await _open_many(settings, ctx, n, users, concurrency, timeout)
+            elapsed = time.perf_counter() - t0
+            await asyncio.sleep(hold)
         still = sum(1 for s in alive if not s.closed)  # kết nối bị máy chủ ngắt trong lúc giữ
         rate = still / n if n else 0.0
         step = {
@@ -249,6 +255,7 @@ async def run_ramp(settings: Settings, steps: list[int], users: int = DEFAULT_US
             "seconds": round(elapsed, 3),
             "connect_ms": summarize(connect_ms),
             "errors": dict(errors),
+            "server": monitor.summary,
         }
         results.append(step)
         if progress:
@@ -263,6 +270,7 @@ async def run_ramp(settings: Settings, steps: list[int], users: int = DEFAULT_US
         "kind": "ramp",
         "params": {"steps": steps, "threshold": threshold, "host": settings.host, "port": settings.tcp_port},
         "fd_limit": fd_limit,
+        "server_pid": pid,
         "steps": results,
         "max_ok_connections": max_ok,
         "stopped_at": stopped_at,

@@ -4,3 +4,4 @@ uvicorn[standard]>=0.56.0
 httpx>=0.29.0
 python-dotenv>=1.0
 cryptography>=51.0.1
+psutil>=6.0

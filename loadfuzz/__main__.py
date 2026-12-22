@@ -35,6 +35,7 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--steps", default="50,100,200,500,1000", help="danh sách số kết nối, cách nhau bằng dấu phẩy")
     b.add_argument("--threshold", type=float, default=0.99, help="dừng khi tỷ lệ thành công thấp hơn mức này")
     b.add_argument("--users", type=int, default=DEFAULT_USERS)
+    b.add_argument("--server-pid", type=int, help="PID máy chủ mẫu để đo CPU/RAM (mặc định tự tìm theo cổng)")
 
     c = sub.add_parser("udp", help="gửi gói UDP, đo RTT và mất gói")
     c.add_argument("--clients", type=int, default=50)
@@ -70,6 +71,10 @@ def print_load(r: dict) -> None:
 def print_ramp(r: dict) -> None:
     for s in r["steps"]:
         print(f"{s['connections']:>5} kết nối: {s['success_rate']:.1%} ok, kết nối {fmt_latency(s['connect_ms'])}")
+        if s["server"]:
+            v = s["server"]
+            print(f"      máy chủ: CPU TB {v['cpu_avg_percent']}%, đỉnh {v['cpu_peak_percent']}%, "
+                  f"RAM đỉnh {v['rss_max_mb']} MB")
     if r["stopped_at"]:
         print(f"Dừng ở {r['stopped_at']} kết nối. Tối đa ổn định: {r['max_ok_connections']}. Nguyên nhân: {r['limit_reason']}")
     else:
@@ -103,7 +108,8 @@ def main(argv: list[str] | None = None) -> int:
         print_load(result)
     elif args.command == "ramp":
         steps = [int(x) for x in args.steps.split(",") if x.strip()]
-        result = asyncio.run(run_ramp(settings, steps, args.users, args.threshold, progress=log))
+        result = asyncio.run(run_ramp(settings, steps, args.users, args.threshold, progress=log,
+                                      server_pid=args.server_pid))
         print_ramp(result)
     elif args.command == "udp-fuzz":
         result = asyncio.run(run_udp_fuzz(settings, args.wait, args.seed))
