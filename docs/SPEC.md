@@ -50,6 +50,7 @@ Dữ liệu: chỉ tài khoản và tin nhắn **mô phỏng**; công cụ chỉ
 | L4 | JSON lồng sâu làm `json.loads` ném `RecursionError` | `deep_nesting` | `dropped` | Bắt `RecursionError`, trả 400 (**lỗi thật** tìm ra trong khung A05 cũ) |
 | L5 | Không kiểm tra kiểu `id` | `id_not_integer` | `wrong_reply` (trả PONG) | Kiểm tra `id` là số nguyên, trả 400 |
 | L6 | Lỗi lạ làm rơi kết nối | mọi ca | `dropped` | Bắt mọi exception, trả 500, ghi log |
+| L7 | Không giới hạn tốc độ gửi tin | `send_flood` (gửi dồn 30 `SEND` liền nhau, không chờ `ACK`) | `wrong_reply` (cả 30 tin đều `ACK` và phát tán cho cả phòng) | Token bucket mỗi kết nối: 10 tin/s, dồn tối đa 20 (`RATE_PER_SEC`, `RATE_BURST`), quá thì trả 429 và giữ kết nối |
 
 Nhóm nên **tìm thêm lỗi thật** bằng ca do AI sinh và ghi vào bảng này (mục 7 báo cáo).
 
@@ -72,5 +73,5 @@ REST + WebSocket cho dashboard vì trình duyệt không mở socket TCP thô v�
 3. Dùng dịch vụ AI nào (Claude API, Gemini, mô hình cục bộ qua Ollama)? Ai giữ khóa API, hạn mức chi phí bao nhiêu?
 4. Dashboard có cần giao diện web (HTML + JS) hay chỉ dùng `/docs` của FastAPI và dòng lệnh?
 5. Có cần thêm ca fuzz cho kênh UDP (gói sai độ dài, flood) không?
-6. Ngoài 6 lỗi cài sẵn, nhóm muốn cài thêm lỗi nào ở v0 (ví dụ rò bộ nhớ khi client chậm)?
+6. Ngoài 6 lỗi cài sẵn, nhóm muốn cài thêm lỗi nào ở v0 (ví dụ rò bộ nhớ khi client chậm)? **Đã chốt:** L7, v0 không giới hạn tốc độ gửi tin (xem mục 4).
 7. Có so sánh với công cụ có sẵn (ví dụ `locust`, `boofuzz`) trong báo cáo không?

@@ -1,4 +1,4 @@
-"""Dòng lệnh: python -m loadfuzz load | ramp | udp
+"""Dòng lệnh: python -m loadfuzz load | ramp | udp | udp-fuzz
 
 (Lệnh `fuzz` và `gen` do bộ fuzz và phần AI thêm vào khi các PR đó được merge.)
 """
@@ -12,6 +12,7 @@ import sys
 from .load import DEFAULT_USERS, run_load, run_ramp
 from .settings import Settings
 from .stats import fmt_latency, save_results
+from .udp_fuzz import run_udp_fuzz
 from .udp_load import run_udp
 
 
@@ -39,6 +40,10 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--clients", type=int, default=50)
     c.add_argument("--packets", type=int, default=200, help="số gói mỗi client")
     c.add_argument("--interval", type=float, default=0.005, help="giây giữa hai gói")
+
+    f = sub.add_parser("udp-fuzz", help="gửi gói UDP sai, kiểm tra máy chủ bỏ qua và vẫn sống")
+    f.add_argument("--wait", type=float, default=0.5, help="giây chờ phản ứng mỗi ca")
+    f.add_argument("--seed", type=int, default=16, help="seed sinh dữ liệu ngẫu nhiên (chạy lại y hệt)")
     return p
 
 
@@ -78,6 +83,13 @@ def print_udp(r: dict) -> None:
     print(f"RTT: {fmt_latency(r['rtt_ms'])}")
 
 
+def print_udp_fuzz(r: dict) -> None:
+    for c in r["results"]:
+        mark = "OK " if c["ok"] else "LỖI"
+        print(f"[{mark}] {c['name']:<20} {c['group']:<11} kỳ vọng {c['expected']:<8} thực tế {c['reaction']}")
+    print(f"Tổng {r['cases']} ca, {r['bugs']} lỗi")
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     settings = _settings(args)
@@ -93,6 +105,13 @@ def main(argv: list[str] | None = None) -> int:
         steps = [int(x) for x in args.steps.split(",") if x.strip()]
         result = asyncio.run(run_ramp(settings, steps, args.users, args.threshold, progress=log))
         print_ramp(result)
+    elif args.command == "udp-fuzz":
+        result = asyncio.run(run_udp_fuzz(settings, args.wait, args.seed))
+        if result["unreachable"]:
+            print(f"Không nhận được ECHO từ {settings.host}:{settings.udp_port}. Máy chủ mẫu đã chạy chưa?",
+                  file=sys.stderr)
+            return 1
+        print_udp_fuzz(result)
     else:
         result = asyncio.run(run_udp(settings, args.clients, args.packets, args.interval))
         print_udp(result)
