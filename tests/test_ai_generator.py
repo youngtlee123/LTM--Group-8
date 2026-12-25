@@ -84,3 +84,70 @@ def test_ai_timeout_falls_back(monkeypatch):
     monkeypatch.setattr(httpx, "post", _raise_timeout)
     cases = generate_fuzz_cases(api_key="fake-key")
     assert len(cases) == len(FALLBACK_CASES)
+
+def test_generate_fuzz_cases_fallback_on_429(monkeypatch):
+    calls: list[str] = []
+
+    class DummyResponse:
+        def __init__(self, status_code: int, url: str, data: dict | None = None):
+            self.status_code = status_code
+            self.request = httpx.Request("POST", url)
+            self._data = data or {}
+
+        def raise_for_status(self) -> None:
+            if self.status_code >= 400:
+                raise httpx.HTTPStatusError(
+                    f"HTTP {self.status_code}",
+                    request=self.request,
+                    response=self,
+                )
+
+        def json(self) -> dict:
+            return self._data
+
+    def fake_post(url: str, *args, **kwargs):
+        calls.append(url)
+        if len(calls) == 1:
+            return DummyResponse(429, url)
+        return DummyResponse(
+            200,
+            url,
+            {
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        [
+                                            {
+                                                "name": "fallback_case",
+                                                "group": "malformed",
+                                                "payload": '{"v":1,"id":1,"type":"SEND","data":{}}',
+                                                "expected": "400",
+                                            }
+                                        ]
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ],
+                "usageMetadata": {
+                    "promptTokenCount": 100,
+                    "candidatesTokenCount": 50,
+                    "totalTokenCount": 150,
+                },
+            },
+        )
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setenv("AI_MODEL", "gemini-3.8-flash")
+    monkeypatch.setenv("AI_FALLBACK_MODEL", "gemini-3.5-flash-lite")
+
+    cases = generate_fuzz_cases(api_key="fake-key")
+    assert len(calls) == 2
+    assert "gemini-3.8-flash" in calls[0]
+    assert "gemini-3.5-flash-lite" in calls[1]
+    assert len(cases) == 1
+    assert cases[0]["name"] == "fallback_case"
