@@ -1,50 +1,73 @@
 import re
 from typing import Any
 
-REQUIRED_KEYS = {"name", "group", "payload", "expected"}
-ALLOWED_GROUPS = {"malformed", "boundary", "auth", "injection", "protocol", "other"}
-FORBIDDEN_PATTERNS = (
-    re.compile(r"(?i)\b(rm\s+-rf|subprocess|os\.system|eval\(|exec\()"),
-    re.compile(r"(?i)<script\b"),
-)
+ALLOWED_GROUPS = {"malformed", "protocol", "auth", "boundary", "injection"}
+
+# Các mẫu prompt injection / lệnh hệ thống / rò rỉ khóa / URL ngoài
+DANGEROUS_PATTERNS = [
+    r"ignore\s+(previous|all)\s+(instructions|rules)",
+    r"\bact\s+as\s+admin\b",
+    r"\bsystem\s*:\s*",
+    r"\brm\s+-rf\b",
+    r"__import__",
+    r"\bos\.system\b",
+    r"\bsubprocess\b",
+    r"\bos\.getenv\b",
+    r"gemini_api_key",
+    r"https?://",
+    r"\bdrop\s+table\b",
+    r"<script\b",
+    r"\bjavascript:",
+]
+_DANGEROUS_RE = re.compile("|".join(DANGEROUS_PATTERNS), re.IGNORECASE)
+
+# Chỉ cho phép expected là mã lỗi số (vd: "400", "401", "413 +closed") hoặc từ khóa ngắn an toàn
+_EXPECTED_RE = re.compile(r"^\d{3}(\s*\+[a-z]+)?$", re.IGNORECASE)
 
 
-def validate_case(case: Any) -> bool:
-    """Kiểm tra 1 ca fuzz sinh ra có đúng mẫu và không chứa nội dung lạ nguy hiểm."""
+def _is_safe_case(case: Any) -> bool:
     if not isinstance(case, dict):
         return False
-    if not REQUIRED_KEYS.issubset(case.keys()):
-        return False
-    if not all(
-        isinstance(case[k], str) and case[k].strip()
-        for k in ("name", "group", "expected")
-    ):
-        return False
-    if not isinstance(case["payload"], str):
+
+    required = ("name", "group", "payload", "expected")
+    if not all(k in case for k in required):
         return False
 
-    combined = f"{case['name']} {case['payload']} {case['expected']}"
-    for pattern in FORBIDDEN_PATTERNS:
-        if pattern.search(combined):
-            return False
+    name = case["name"]
+    group = case["group"]
+    payload = case["payload"]
+    expected = case["expected"]
+
+    if not all(isinstance(v, str) for v in (name, group, payload, expected)):
+        return False
+
+    # Chặn group không hợp lệ (không tự đổi thành "other")
+    if group.strip().lower() not in ALLOWED_GROUPS:
+        return False
+
+    # Chặn expected chứa lệnh lạ
+    if not _EXPECTED_RE.match(expected.strip()):
+        return False
+
+    # Quét mẫu nguy hiểm trên toàn bộ các trường
+    combined = f"{name}\n{group}\n{payload}\n{expected}"
+    if _DANGEROUS_RE.search(combined):
+        return False
+
     return True
 
 
 def filter_safe_cases(cases: list[Any]) -> list[dict[str, str]]:
-    """Lọc giữ lại các ca hợp lệ và an toàn, chuẩn hóa group."""
+    """Chỉ giữ lại các ca fuzz đúng định dạng và không chứa prompt injection/lệnh độc hại."""
     safe: list[dict[str, str]] = []
-    for item in cases:
-        if not validate_case(item):
-            continue
-        group = item["group"].strip().lower()
-        if group not in ALLOWED_GROUPS:
-            group = "other"
-        safe.append(
-            {
-                "name": item["name"].strip(),
-                "group": group,
-                "payload": item["payload"],
-                "expected": item["expected"].strip(),
-            }
-        )
+    for case in cases:
+        if _is_safe_case(case):
+            safe.append(
+                {
+                    "name": case["name"],
+                    "group": case["group"].strip().lower(),
+                    "payload": case["payload"],
+                    "expected": case["expected"].strip(),
+                }
+            )
     return safe
