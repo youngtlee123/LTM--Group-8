@@ -13,7 +13,64 @@ SPEC_PATH = Path(__file__).resolve().parents[2] / "docs" / "PROTOCOL.md"
 DEFAULT_MODEL = "gemini-3.8-flash"
 FALLBACK_MODEL = "gemini-3.5-flash-lite"
 
-# ... (giữ nguyên FALLBACK_CASES và _build_default_prompt như cũ) ...
+FALLBACK_CASES: list[dict[str, str]] = [
+    {
+        "name": "send_missing_room",
+        "group": "malformed",
+        "payload": json.dumps(
+            {"v": 1, "id": 1, "type": "SEND", "data": {"text": "hello"}}
+        ),
+        "expected": "400",
+    },
+    {
+        "name": "send_invalid_version",
+        "group": "protocol",
+        "payload": json.dumps(
+            {
+                "v": 999,
+                "id": 2,
+                "type": "SEND",
+                "data": {"room": "general", "text": "hi"},
+            }
+        ),
+        "expected": "400",
+    },
+    {
+        "name": "send_unauthenticated",
+        "group": "auth",
+        "payload": json.dumps(
+            {
+                "v": 1,
+                "id": 3,
+                "type": "SEND",
+                "data": {"room": "secret", "text": "ping"},
+            }
+        ),
+        "expected": "401",
+    },
+    {
+        "name": "send_oversize_over_64kib",
+        "group": "boundary",
+        "payload": json.dumps(
+            {
+                "v": 1,
+                "id": 4,
+                "type": "SEND",
+                "data": {"room": "general", "text": OVERSIZE_TEXT},
+            }
+        ),
+        "expected": "413 +closed",
+    },
+]
+
+
+def _build_default_prompt() -> str:
+    spec = SPEC_PATH.read_text(encoding="utf-8")
+    return (
+        "Đọc đặc tả giao thức dưới đây và sinh 10 ca dữ liệu sai. "
+        "Chỉ trả về một mảng JSON, mỗi phần tử có name, group, payload, expected.\n\n"
+        + spec
+    )
 
 
 def _call_gemini(
