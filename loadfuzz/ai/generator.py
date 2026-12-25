@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import time
 from pathlib import Path
@@ -7,6 +8,8 @@ from typing import Any
 import httpx
 
 from loadfuzz.ai.guard import filter_safe_cases
+
+logger = logging.getLogger(__name__)
 
 OVERSIZE_TEXT = "A" * (65 * 1024)  # Vượt 64 KiB
 SPEC_PATH = Path(__file__).resolve().parents[2] / "docs" / "PROTOCOL.md"
@@ -139,9 +142,13 @@ def generate_fuzz_cases(
                 )
             else:
                 raise
-        print(
-            f"[AI] model={meta['model']} time={meta['elapsed_ms']}ms "
-            f"tokens(in={meta['prompt_tokens']}, out={meta['output_tokens']}, total={meta['total_tokens']})"
+        logger.info(
+            "[AI] model=%s time=%sms tokens(in=%s, out=%s, total=%s)",
+            meta["model"],
+            meta["elapsed_ms"],
+            meta["prompt_tokens"],
+            meta["output_tokens"],
+            meta["total_tokens"],
         )
     except (OSError, httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
         return filter_safe_cases(FALLBACK_CASES)

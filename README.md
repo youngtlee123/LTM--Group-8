@@ -112,6 +112,7 @@ Toàn bộ cấu hình đọc từ `.env` (mẫu ở [`.env.example`](.env.examp
 | `MAX_LOAD_CLIENTS` | `1000` | Số client tối đa một đợt chạy qua dashboard |
 | `SPEC_FILE` | `docs/PROTOCOL.md` | Đặc tả AI đọc để sinh ca |
 | `AI_PROVIDER`, `AI_MODEL`, `AI_TIMEOUT` | `gemini`, `gemini-3.8-flash`, `60` | AI sinh ca; quá hạn hoặc lỗi thì dùng bộ sinh dự phòng |
+| `AI_FALLBACK_MODEL` | `gemini-3.5-flash-lite` | Model dự phòng khi `AI_MODEL` hết lượt gọi (HTTP 429) |
 | `GEMINI_API_KEY` | (trống) | Khóa API. Bỏ trống thì AI chạy chế độ dự phòng |
 | `SSLKEYLOGFILE` | (tắt) | Chỉ dùng trong lab để Wireshark giải mã TLS khi chụp ảnh |
 
