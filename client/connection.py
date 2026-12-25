@@ -74,7 +74,8 @@ class ChatClient:
             except (asyncio.TimeoutError, ConnectionError, OSError):
                 pass
         if self._read_task is not None:
-            self._read_task.cancel()
+            if not self._read_task.done():
+                self._read_task.cancel()
             try:
                 await self._read_task
             except asyncio.CancelledError:
@@ -87,10 +88,12 @@ class ChatClient:
                 msg = await protocol.read_frame(self._reader)
                 if msg is None:
                     break
-                fut = self._pending.pop(msg.get("id"), None)
-                if fut is not None and not fut.done():
-                    fut.set_result(msg)
-                else:
+                id_ = msg.get("id")
+                if id_ is not None:
+                    fut = self._pending.pop(id_, None)
+                    if fut is not None and not fut.done():
+                        fut.set_result(msg)
+                elif msg["type"] in (T.MSG, T.PRESENCE, T.ERROR):
                     self.events.put_nowait(msg)
         except (asyncio.IncompleteReadError, ProtocolError, ConnectionError, OSError):
             pass  # máy chủ đóng giữa khung hoặc gửi khung hỏng: coi như mất kết nối
