@@ -12,7 +12,7 @@ import getpass
 import os
 import sys
 
-from client.connection import ChatClient, ChatError
+from client.connection import CLOSED, ChatClient, ChatError
 from common.protocol import T
 
 
@@ -60,10 +60,17 @@ async def do_listen(client, args) -> None:
     await client.join(args.room)
     received = 0
     while args.count == 0 or received < args.count:
-        event = await client.next_event()
+        event = await client.next_event()  # không giới hạn thời gian: --count 0 nghe mãi
+        data = event["data"]
         if event["type"] == T.MSG:
-            print(f'[{event["data"]["from"]}] {event["data"]["text"]}')
+            print(f'[{data["from"]}] {data["text"]}')
             received += 1
+        elif event["type"] == T.PRESENCE:
+            print(f'* {data["user"]} {data["event"]} {data["room"]}')
+        elif event["type"] == T.ERROR:
+            print(f'Lỗi {data["code"]}: {data["message"]}', file=sys.stderr)
+        elif event["type"] == CLOSED:
+            raise ConnectionError(data.get("reason", "máy chủ đã đóng kết nối"))
 
 
 ACTIONS = {"rooms": do_rooms, "send": do_send, "history": do_history, "listen": do_listen}
@@ -91,6 +98,8 @@ def main(argv=None, client_factory=ChatClient) -> None:
         sys.exit(f"Lỗi {int(exc.code)}: {exc.message}")
     except (ConnectionError, TimeoutError) as exc:
         sys.exit(f"Mất kết nối: {exc}")
+    except KeyboardInterrupt:
+        print()  # Ctrl+C khi đang listen là cách thoát bình thường
 
 
 if __name__ == "__main__":

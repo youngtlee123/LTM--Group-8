@@ -5,10 +5,15 @@ import json
 
 import pytest
 
-from client import cli
-from client.connection import ChatClient, ChatError
+from client import ChatClient, ChatError, cli
+from client.connection import CLOSED
 from common import protocol
 from common.protocol import ErrorCode, ProtocolError, T
+
+
+class FakeTLS:
+    def version(self):
+        return "TLSv1.3"
 
 
 class FakeWriter:
@@ -33,11 +38,17 @@ class FakeWriter:
     async def wait_closed(self):
         return None
 
+    def get_extra_info(self, name):
+        return FakeTLS() if name == "ssl_object" else None
+
 
 def make_client(responder=lambda req: [], timeout=2.0):
+    """Gọi bên trong coroutine: tạo client với stream giả và bật task đọc nền."""
     reader = asyncio.StreamReader()
     writer = FakeWriter(reader, responder)
-    return ChatClient(timeout=timeout, reader=reader, writer=writer), reader, writer
+    client = ChatClient(timeout=timeout, reader=reader, writer=writer)
+    client.start()
+    return client, reader, writer
 
 
 def answer(req, type_, **data):
@@ -48,12 +59,13 @@ def run(coro_fn):
     return asyncio.run(coro_fn())
 
 
-def test_connect_uses_tls_context_and_requires_cafile(monkeypatch):
+def test_connect_starts_reader_and_reports_tls(monkeypatch):
     seen = {}
 
     async def fake_open(host, port, **kw):
-        seen.update(host=host, port=port, **kw)
-        return "R", "W"
+        reader = asyncio.StreamReader()
+        seen.update(host=host, port=port, reader=reader, **kw)
+        return reader, FakeWriter(reader, lambda req: [])
 
     monkeypatch.setattr(asyncio, "open_connection", fake_open)
     monkeypatch.setattr("client.connection.client_context", lambda cafile: ("CTX", cafile))
@@ -63,11 +75,13 @@ def test_connect_uses_tls_context_and_requires_cafile(monkeypatch):
             await ChatClient().connect()
         c = ChatClient("localhost", 1234, cafile="ca.crt")
         await c.connect()
-        return c
+        info = (c._reader is seen["reader"], c._task is not None and not c._task.done(),
+                c.tls_version)
+        await c.close()
+        return info
 
-    c = run(go)
+    assert run(go) == (True, True, "TLSv1.3")
     assert seen["ssl"] == ("CTX", "ca.crt") and seen["port"] == 1234
-    assert (c.reader, c.writer) == ("R", "W")
 
 
 def test_ids_increment_per_request():
@@ -92,17 +106,18 @@ def test_request_returns_matching_reply():
     assert run(go)["data"]["server_ts"] == 5
 
 
-def test_events_buffered_while_waiting_for_reply():
+def test_msg_and_presence_go_to_events_in_order():
     def responder(req):
-        event = protocol.make(T.MSG, {"from": "bob", "text": "hi"})
-        return [event, answer(req, T.PONG, server_ts=1)]
+        msg = protocol.make(T.MSG, {"from": "bob", "text": "hi"})
+        presence = protocol.make(T.PRESENCE, {"room": "general", "user": "bob", "event": "join"})
+        return [msg, presence, answer(req, T.PONG, server_ts=1)]
 
     async def go():
         c, _, _ = make_client(responder)
         await c.ping()
-        return await c.next_event()
+        return [(await c.next_event())["type"], (await c.next_event())["type"]]
 
-    assert run(go)["data"]["text"] == "hi"
+    assert run(go) == [T.MSG, T.PRESENCE]
 
 
 def test_error_reply_raises_chat_error():
@@ -116,25 +131,25 @@ def test_error_reply_raises_chat_error():
     assert isinstance(exc.value, ProtocolError)
 
 
-def test_error_without_id_raises():
+def test_error_without_id_goes_to_events():
     async def go():
         c, reader, _ = make_client()
         reader.feed_data(protocol.encode(protocol.error(ErrorCode.TIMEOUT, "het gio")))
-        await c.ping()
+        return await c.next_event()
 
-    with pytest.raises(ChatError) as exc:
-        run(go)
-    assert exc.value.code == ErrorCode.TIMEOUT
+    event = run(go)
+    assert event["type"] == T.ERROR and event["data"]["code"] == 408
 
 
-def test_closed_connection_raises():
+def test_server_close_fails_request_and_emits_closed():
     async def go():
         c, reader, _ = make_client()
         reader.feed_eof()
-        await c.ping()
+        with pytest.raises(ConnectionError):
+            await c.ping()
+        return (await c.next_event())["type"], (await c.next_event())["type"]
 
-    with pytest.raises(ConnectionError):
-        run(go)
+    assert run(go) == (CLOSED, CLOSED)  # CLOSED được giữ lại cho các lần gọi sau
 
 
 def test_request_times_out_without_reply():
@@ -146,7 +161,7 @@ def test_request_times_out_without_reply():
         run(go)
 
 
-def test_auth_stores_token():
+def test_auth_stores_token_and_login_is_alias():
     async def go():
         ok = lambda req: [answer(req, T.AUTH_OK, username="alice", token="T1", rooms=["general"])]
         c, _, w = make_client(ok)
@@ -200,25 +215,44 @@ def test_list_rooms_returns_rooms():
     assert run(go) == [{"name": "general", "members": 2}]
 
 
-def test_next_event_prefers_buffer_then_stream():
+def test_next_event_without_timeout_waits_beyond_client_timeout():
     async def go():
-        c, reader, _ = make_client()
-        c.events.append(protocol.make(T.PRESENCE, {"user": "bob"}))
-        reader.feed_data(protocol.encode(protocol.make(T.MSG, {"text": "x"})))
-        return (await c.next_event())["type"], (await c.next_event())["type"]
+        c, reader, _ = make_client(timeout=0.05)  # timeout của yêu cầu, không áp cho next_event()
 
-    assert run(go) == (T.PRESENCE, T.MSG)
+        async def feed_later():
+            await asyncio.sleep(0.2)
+            reader.feed_data(protocol.encode(protocol.make(T.MSG, {"text": "muộn"})))
+
+        feeder = asyncio.create_task(feed_later())
+        event = await c.next_event()
+        await feeder
+        return event
+
+    assert run(go)["data"]["text"] == "muộn"
 
 
-def test_cli_parser_send_and_listen():
+def test_late_reply_after_timeout_is_not_queued_in_events():
+    async def go():
+        c, reader, writer = make_client(timeout=0.05)
+        with pytest.raises(asyncio.TimeoutError):
+            await c.ping()  # máy chủ chưa trả lời nên yêu cầu hết giờ
+        late = protocol.make(T.PONG, {"server_ts": 1}, writer.sent[0]["id"])
+        reader.feed_data(protocol.encode(late))  # trả lời đến muộn, không còn ai chờ
+        reader.feed_data(protocol.encode(protocol.make(T.MSG, {"from": "bob", "text": "sau"})))
+        event = await c.next_event(timeout=1)
+        return event, c.events.qsize()
+
+    event, left = run(go)
+    assert event["type"] == T.MSG  # PONG muộn không chen vào trước tin nhắn
+    assert left == 0
+
+
+def test_cli_arguments(monkeypatch):
     p = cli.build_parser()
     a = p.parse_args(["--user", "alice", "send", "general", "hi"])
     assert (a.action, a.room, a.text, a.port) == ("send", "general", "hi", 9443)
     b = p.parse_args(["--user", "alice", "listen", "general", "--count", "3"])
     assert (b.action, b.count) == ("listen", 3)
-
-
-def test_cli_requires_user_and_cafile(monkeypatch):
     monkeypatch.delenv("CHAT_USER", raising=False)
     monkeypatch.delenv("CHAT_CAFILE", raising=False)
     with pytest.raises(SystemExit):
@@ -254,9 +288,30 @@ def test_cli_password_from_env_and_send(monkeypatch):
     monkeypatch.setenv("CHAT_PASSWORD", "s3cret")
     RecordingClient.calls.clear()
     cli.main(["--user", "alice", "--cafile", "ca.crt", "send", "general", "hi"],
-                  client_factory=RecordingClient)
+             client_factory=RecordingClient)
     calls = RecordingClient.calls
     assert ("auth", "alice", "s3cret") in calls
     assert [c[0] for c in calls if c[0] != "init"] == ["auth", "join", "send", "close"]
     with pytest.raises(SystemExit):  # không có tùy chọn --password
         cli.build_parser().parse_args(["--password=x", "rooms"])
+
+
+class ListenClient(RecordingClient):
+    script = []
+    next_event_calls = []
+
+    async def next_event(self, *args, **kwargs):
+        ListenClient.next_event_calls.append((args, kwargs))
+        return ListenClient.script.pop(0)
+
+
+def test_cli_listen_forever_without_timeout_until_closed(monkeypatch):
+    monkeypatch.setenv("CHAT_PASSWORD", "s3cret")
+    msg = lambda text: protocol.make(T.MSG, {"from": "bob", "text": text, "room": "general"})
+    ListenClient.script = [msg("1"), msg("2"), msg("3"), msg("4"), protocol.make(CLOSED, {"reason": "x"})]
+    ListenClient.next_event_calls = []
+    with pytest.raises(SystemExit):  # CLOSED -> thoát với thông báo mất kết nối
+        cli.main(["--user", "alice", "--cafile", "ca.crt", "listen", "general"],
+                 client_factory=ListenClient)
+    assert len(ListenClient.next_event_calls) == 5  # --count 0: không dừng sau vài tin
+    assert all(c == ((), {}) for c in ListenClient.next_event_calls)  # không truyền timeout
