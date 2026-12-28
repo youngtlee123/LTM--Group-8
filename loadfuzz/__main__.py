@@ -1,6 +1,4 @@
-"""Dòng lệnh: python -m loadfuzz load | ramp | udp | udp-fuzz
-
-(Lệnh `fuzz` và `gen` do bộ fuzz và phần AI thêm vào khi các PR đó được merge.)
+"""Dòng lệnh: python -m loadfuzz load | ramp | udp | udp-fuzz | fuzz | gen | table
 """
 
 from __future__ import annotations
@@ -9,6 +7,8 @@ import argparse
 import asyncio
 import sys
 
+from .ai.generator import generate_fuzz_cases
+from .fuzz import ai_cases, run_fuzz, write_table
 from .load import DEFAULT_USERS, run_load, run_ramp
 from .settings import Settings
 from .stats import fmt_latency, save_results
@@ -45,6 +45,14 @@ def build_parser() -> argparse.ArgumentParser:
     f = sub.add_parser("udp-fuzz", help="gửi gói UDP sai, kiểm tra máy chủ bỏ qua và vẫn sống")
     f.add_argument("--wait", type=float, default=0.5, help="giây chờ phản ứng mỗi ca")
     f.add_argument("--seed", type=int, default=16, help="seed sinh dữ liệu ngẫu nhiên (chạy lại y hệt)")
+    for name, text in (("fuzz", "27 ca fuzz TCP/UDP + L7"), ("gen", "chạy ca do AI sinh")):
+        g = sub.add_parser(name, help=text)
+        g.add_argument("--user", default="load01")
+        g.add_argument("--wait", type=float, default=3.0)
+
+    t = sub.add_parser("table", help="ghép kết quả v0 và v1 thành bảng CSV")
+    t.add_argument("v0_json")
+    t.add_argument("v1_json")
     return p
 
 
@@ -97,8 +105,11 @@ def print_udp_fuzz(r: dict) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command == "table":
+        print(f"Đã lưu: {write_table(args.v0_json, args.v1_json)}")
+        return 0
     settings = _settings(args)
-    if args.command in ("load", "ramp") and not settings.password:
+    if args.command in ("load", "ramp", "fuzz", "gen") and not settings.password:
         print("Thiếu DEMO_PASSWORD trong .env", file=sys.stderr)
         return 2
     log = lambda m: print(m, flush=True)  # noqa: E731
@@ -111,6 +122,10 @@ def main(argv: list[str] | None = None) -> int:
         result = asyncio.run(run_ramp(settings, steps, args.users, args.threshold, progress=log,
                                       server_pid=args.server_pid))
         print_ramp(result)
+    elif args.command in ("fuzz", "gen"):
+        cases = ai_cases(generate_fuzz_cases()) if args.command == "gen" else None
+        result = asyncio.run(run_fuzz(settings, cases, args.user, args.wait))
+        print_udp_fuzz(result)
     elif args.command == "udp-fuzz":
         result = asyncio.run(run_udp_fuzz(settings, args.wait, args.seed))
         if result["unreachable"]:
