@@ -10,6 +10,7 @@ import struct
 import time
 from typing import Any
 
+from .sampler import Sampler
 from .settings import Settings
 from .stats import summarize
 
@@ -42,7 +43,8 @@ def now_us() -> int:
 class ClientStats:
     """Số liệu của một client UDP, tính đúng theo định nghĩa trong PROTOCOL mục 6."""
 
-    def __init__(self) -> None:
+    def __init__(self, sink: list[float] | None = None) -> None:
+        self.sink = sink  # danh sách RTT chung của cả đợt, cho biểu đồ trực tiếp
         self.sent = 0
         self.seen: set[int] = set()
         self.max_seq = -1
@@ -59,7 +61,10 @@ class ClientStats:
         if seq < self.max_seq:
             self.out_of_order += 1
         self.max_seq = max(self.max_seq, seq)
-        self.rtt_ms.append(max(0.0, (recv_us - ts_us) / 1000.0))
+        rtt = max(0.0, (recv_us - ts_us) / 1000.0)
+        self.rtt_ms.append(rtt)
+        if self.sink is not None:
+            self.sink.append(rtt)
 
 
 class _Proto(asyncio.DatagramProtocol):
@@ -77,13 +82,14 @@ class _Proto(asyncio.DatagramProtocol):
 
 
 async def run_udp(settings: Settings, clients: int = 50, packets: int = 200, interval: float = 0.005,
-                  grace: float = 1.0) -> dict[str, Any]:
+                  grace: float = 1.0, on_sample=None) -> dict[str, Any]:
     """`clients` client, mỗi client gửi `packets` gói cách nhau `interval` giây, rồi chờ `grace` giây lấy echo."""
     loop = asyncio.get_running_loop()
     all_stats: list[ClientStats] = []
     transports = []
+    live_rtts: list[float] = []
     for cid in range(1, clients + 1):
-        st = ClientStats()
+        st = ClientStats(live_rtts)
         transport, _ = await loop.create_datagram_endpoint(
             lambda cid=cid, st=st: _Proto(cid, st), remote_addr=(settings.host, settings.udp_port)
         )
@@ -99,10 +105,14 @@ async def run_udp(settings: Settings, clients: int = 50, packets: int = 200, int
             delay = next_t - time.perf_counter()
             await asyncio.sleep(delay if delay > 0 else 0)  # nhường event loop kể cả khi interval = 0
 
+    sampler = Sampler(on_sample, lambda: {"sent": sum(s.sent for s in all_stats),
+                                          "received": sum(len(s.seen) for s in all_stats)}, live_rtts)
+    sampler.start()
     t0 = time.perf_counter()
     await asyncio.gather(*(sender(i + 1, st, tr) for i, (st, tr) in enumerate(zip(all_stats, transports))))
     send_s = time.perf_counter() - t0
     await asyncio.sleep(grace)
+    await sampler.stop()
     for tr in transports:
         tr.close()
 

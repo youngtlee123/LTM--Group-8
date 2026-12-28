@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>B16: bảng đo tải</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <h1>Bảng đo tải B16</h1>
+    <p id="health">Đang kiểm tra máy chủ mẫu…</p>
+  </header>
+
+  <form id="login">
+    <label>Tài khoản <input name="username" value="alice" autocomplete="username" required></label>
+    <label>Mật khẩu <input name="password" type="password" autocomplete="current-password" required></label>
+    <button>Đăng nhập</button>
+    <p class="error" role="alert"></p>
+  </form>
+
+  <main id="app" hidden>
+    <aside>
+      <form id="run">
+        <label>Kiểu đợt
+          <select name="kind">
+            <option value="load">load: gửi tin TCP/TLS</option>
+            <option value="ramp">ramp: tăng dần kết nối</option>
+            <option value="udp">udp: đo RTT và mất gói</option>
+          </select>
+        </label>
+        <label data-for="load udp">Số client <input name="clients" type="number" min="1" value="50"></label>
+        <label data-for="load">Số phòng <input name="rooms" type="number" min="1" max="100" value="5"></label>
+        <label data-for="load">Tin mỗi client <input name="messages" type="number" min="1" max="1000" value="50"></label>
+        <label data-for="udp">Gói mỗi client <input name="packets" type="number" min="1" max="10000" value="500"></label>
+        <label data-for="load">Giây giữa hai tin <input name="load_interval" type="number" min="0" max="10" step="0.01" value="0.15"></label>
+        <label data-for="udp">Giây giữa hai gói <input name="udp_interval" type="number" min="0" max="10" step="0.001" value="0.01"></label>
+        <label data-for="ramp">Các mức kết nối <input name="steps" value="50,100,200" pattern="[0-9 ,]+"></label>
+        <button>Chạy đợt</button>
+        <p class="error" role="alert"></p>
+      </form>
+      <h2>Các đợt đã chạy</h2>
+      <ul id="history"></ul>
+    </aside>
+
+    <section>
+      <p id="status" role="status">Chưa có đợt nào được chọn. Điền tham số rồi bấm “Chạy đợt”.</p>
+      <figure>
+        <figcaption><span id="latency-title">Độ trễ (ms)</span>
+          <span class="key a">p50</span> <span class="key b">p95</span></figcaption>
+        <canvas id="latency" height="220"></canvas>
+      </figure>
+      <figure>
+        <figcaption><span id="rate-title">Thông lượng (mỗi giây)</span>
+          <span class="key a" id="rate-a"></span> <span class="key b" id="rate-b"></span></figcaption>
+        <canvas id="rate" height="220"></canvas>
+      </figure>
+      <h2>Kết quả</h2>
+      <div class="scroll"><table id="result"></table></div>
+    </section>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>

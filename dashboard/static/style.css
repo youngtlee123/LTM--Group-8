@@ -1,0 +1,36 @@
+:root {
+  color-scheme: light dark;
+  --bg: #eef1f4; --panel: #fff; --ink: #15202b; --muted: #5b6875; --line: #cfd6de;
+  --a: #0b6e8a; --b: #b0650a; --bad: #b3261e;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #10171e; --panel: #18222c; --ink: #e4eaf0; --muted: #98a6b4; --line: #31404e;
+          --a: #4cc3df; --b: #f0a44b; --bad: #ff8a80; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 1.25rem; background: var(--bg); color: var(--ink);
+       font: 15px/1.5 system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .5rem; }
+h1 { font-size: 1.4rem; margin: 0 0 1rem; }
+h2 { font-size: 1rem; margin: 1.25rem 0 .5rem; }
+[hidden] { display: none !important; }
+#app { display: grid; grid-template-columns: minmax(15rem, 19rem) minmax(0, 1fr); gap: 1.5rem; }
+@media (max-width: 45rem) { #app { grid-template-columns: minmax(0, 1fr); } }
+label { display: block; margin-bottom: .6rem; color: var(--muted); }
+input, select { display: block; width: 100%; padding: .45rem; color: var(--ink); background: var(--panel);
+                border: 1px solid var(--line); border-radius: 4px; font: inherit; }
+button { padding: .5rem 1rem; font: inherit; cursor: pointer; border: 1px solid var(--a);
+         border-radius: 4px; background: var(--a); color: var(--panel); }
+button:disabled { opacity: .5; cursor: wait; }
+#login { max-width: 20rem; }
+.error { color: var(--bad); }
+ul { list-style: none; padding: 0; }
+li button { width: 100%; text-align: left; margin-bottom: .3rem; background: var(--panel);
+            color: var(--ink); border-color: var(--line); }
+figure { margin: 0 0 1rem; padding: .75rem; background: var(--panel); border: 1px solid var(--line); }
+canvas { width: 100%; display: block; }
+.key { margin-left: .75rem; color: var(--a); }
+.key.b { color: var(--b); }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; }
+th, td { text-align: left; padding: .3rem 1rem .3rem 0; border-bottom: 1px solid var(--line); }
