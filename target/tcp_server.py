@@ -36,15 +36,17 @@ async def start_tcp_server(service: ChatService, ssl_ctx: ssl.SSLContext, host: 
         session = Session("tcp", peer, send_raw, writer.transport.abort, cfg)
         service.register(session)
         writer_task = asyncio.create_task(session.writer_loop())
+        loop = asyncio.get_running_loop()
+        auth_deadline = loop.time() + cfg.auth_timeout
         try:
             while not session.closed:
-                timeout = cfg.auth_timeout if session.username is None else cfg.idle_timeout
+                timeout = max(0.0, auth_deadline - loop.time()) if session.username is None else cfg.idle_timeout
                 if session.username is None and not cfg.strict:
                     timeout = None  # v0: không giới hạn thời gian chờ AUTH (lỗi cài sẵn)
                 try:
                     msg = await asyncio.wait_for(protocol.read_frame(reader, cfg.max_frame, cfg.strict), timeout)
                 except asyncio.TimeoutError:
-                    session.push(error(ErrorCode.TIMEOUT, f"no frame for {timeout:g}s"))
+                    session.push(error(ErrorCode.TIMEOUT, "auth timeout" if session.username is None else "idle timeout"))
                     break
                 except ProtocolError as exc:
                     session.push(error(exc.code, exc.message))
