@@ -51,6 +51,8 @@ Dữ liệu: chỉ tài khoản và tin nhắn **mô phỏng**; công cụ chỉ
 | L5 | Không kiểm tra kiểu `id` | `id_not_integer` | `wrong_reply` (trả PONG) | Kiểm tra `id` là số nguyên, trả 400 |
 | L6 | Lỗi lạ làm rơi kết nối | mọi ca | `dropped` | Bắt mọi exception, trả 500, ghi log |
 | L7 | Không giới hạn tốc độ gửi tin | `send_flood` (gửi dồn 30 `SEND` liền nhau, không chờ `ACK`) | `wrong_reply` (cả 30 tin đều `ACK` và phát tán cho cả phòng) | Token bucket mỗi kết nối: 10 tin/s, dồn tối đa 20 (`RATE_PER_SEC`, `RATE_BURST`), quá thì trả 429 và giữ kết nối |
+| L8 | Thời gian chờ `AUTH` tính lại sau mỗi khung | `16_ping_only` | `hang` (gửi PING đều đặn thì giữ kết nối mãi) | Tính một thời hạn từ lúc mở kết nối, trả 408 và đóng (**lỗi thật** do bộ fuzz tìm thêm) |
+| L9 | Tên phòng có ký tự xuống dòng ở cuối vẫn được chấp nhận | `23_room_newline` | `wrong_reply` (trả JOINED) | Dùng `ROOM_RE.fullmatch`, trả 400 (**lỗi thật** do bộ fuzz tìm thêm) |
 
 Nhóm nên **tìm thêm lỗi thật** bằng ca do AI sinh và ghi vào bảng này (mục 7 báo cáo).
 
