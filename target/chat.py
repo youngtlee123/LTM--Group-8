@@ -104,7 +104,7 @@ class ChatService:
 
     # ---------- tiện ích ----------
     def _room(self, name: Any, create: bool = False) -> Room:
-        if not isinstance(name, str) or not ROOM_RE.match(name):
+        if not isinstance(name, str) or not ROOM_RE.fullmatch(name):
             raise ProtocolError(ErrorCode.BAD_REQUEST, "room must match [a-z0-9_-]{1,32}")
         room = self.rooms.get(name)
         if room is None:
