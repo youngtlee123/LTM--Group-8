@@ -1,10 +1,13 @@
 import argparse
 import getpass
 import json
+import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from dotenv import load_dotenv
 
 from target.auth import hash_password
 
@@ -14,7 +17,7 @@ def main() -> None:
     parser.add_argument("users", nargs="*", help="Explicit usernames (e.g. alice bob)")
     parser.add_argument("--prefix", default=None, help="Prefix for generated users (e.g. load)")
     parser.add_argument("--count", type=int, default=0, help="Number of generated users")
-    parser.add_argument("--password", default=None, help="Password for created users")
+    parser.add_argument("--password", default=None, help="Password (default: DEMO_PASSWORD in .env)")
     parser.add_argument("--out", default="data/users.json", help="Output JSON path")
     args = parser.parse_args()
 
@@ -26,7 +29,8 @@ def main() -> None:
     if not usernames:
         parser.error("Provide usernames or --prefix with --count")
 
-    password = args.password
+    load_dotenv()
+    password = args.password or os.getenv("DEMO_PASSWORD") or None
     if password is None:
         password = getpass.getpass("Enter password for seeded users: ")
     if not password:

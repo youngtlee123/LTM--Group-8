@@ -1,8 +1,9 @@
 import json
 
 import httpx
+import pytest
 
-from loadfuzz.ai.generator import FALLBACK_CASES, generate_fuzz_cases
+from loadfuzz.ai.generator import FALLBACK_CASES, _build_default_prompt, generate_fuzz_cases
 
 
 class _DummyResponse:
@@ -85,7 +86,9 @@ def test_ai_timeout_falls_back(monkeypatch):
     cases = generate_fuzz_cases(api_key="fake-key")
     assert len(cases) == len(FALLBACK_CASES)
 
-def test_generate_fuzz_cases_fallback_on_429(monkeypatch):
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_generate_fuzz_cases_switches_model(monkeypatch, status):
     calls: list[str] = []
 
     class DummyResponse:
@@ -108,7 +111,7 @@ def test_generate_fuzz_cases_fallback_on_429(monkeypatch):
     def fake_post(url: str, *args, **kwargs):
         calls.append(url)
         if len(calls) == 1:
-            return DummyResponse(429, url)
+            return DummyResponse(status, url)
         return DummyResponse(
             200,
             url,
@@ -151,3 +154,16 @@ def test_generate_fuzz_cases_fallback_on_429(monkeypatch):
     assert "gemini-3.5-flash-lite" in calls[1]
     assert len(cases) == 1
     assert cases[0]["name"] == "fallback_case"
+
+
+def test_prompt_keeps_only_tcp_part_of_spec():
+    prompt = _build_default_prompt()
+    assert "## 4." in prompt and "RATE_LIMITED" in prompt and "AUTH_TIMEOUT" in prompt
+    assert "## 6." not in prompt and "Wireshark" not in prompt
+
+
+def test_ai_error_reason_is_logged_without_key(monkeypatch, caplog):
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: _DummyResponse({}, 403))
+    cases = generate_fuzz_cases(api_key="secret-key")
+    assert len(cases) == len(FALLBACK_CASES)
+    assert "HTTP 403" in caplog.text and "secret-key" not in caplog.text
