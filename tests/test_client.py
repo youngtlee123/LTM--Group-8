@@ -299,3 +299,58 @@ def test_cli_listen_forever_without_timeout_until_closed(monkeypatch):
                  client_factory=ListenClient)
     assert len(ListenClient.next_event_calls) == 5  # --count 0: không dừng sau vài tin
     assert all(c == ((), {}) for c in ListenClient.next_event_calls)  # không truyền timeout
+
+
+def test_late_reply_is_not_an_event():
+    async def go():
+        c, reader, writer = make_client(timeout=0.01)
+        with pytest.raises(asyncio.TimeoutError):
+            await c.ping()
+        reader.feed_data(protocol.encode(answer(writer.sent[0], T.PONG, server_ts=1)))
+        reader.feed_data(protocol.encode(protocol.make(T.MSG, {"text": "next"})))
+        assert (await c.next_event(timeout=1))["type"] == T.MSG
+        await c.close()
+    run(go)
+
+
+def test_unknown_event_without_id():
+    async def go():
+        c, reader, _ = make_client()
+        reader.feed_data(protocol.encode(protocol.make("FUTURE_EVENT", {})))
+        assert (await c.next_event(timeout=1))["type"] == "FUTURE_EVENT"
+        await c.close()
+    run(go)
+
+
+def test_close_wakes_event_waiter_and_bounds_writer():
+    async def go():
+        c, _, writer = make_client()
+        waiter = asyncio.create_task(c.next_event())
+        async def stuck():
+            await asyncio.Event().wait()
+        writer.wait_closed = stuck
+        await asyncio.sleep(0)
+        await c.close()
+        assert (await asyncio.wait_for(waiter, 1))["type"] == CLOSED
+    run(go)
+
+
+def test_cli_reports_certificate_oserror(monkeypatch, capsys):
+    class BadClient(RecordingClient):
+        async def connect(self):
+            raise OSError("bad certificate path")
+    monkeypatch.setenv("CHAT_PASSWORD", "pw")
+    with pytest.raises(SystemExit):
+        cli.main(["--user", "alice", "--cafile", "missing", "rooms"], client_factory=BadClient)
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_cli_loads_dotenv_before_parsing(monkeypatch):
+    monkeypatch.delenv("CHAT_USER", raising=False)
+    monkeypatch.delenv("CHAT_CAFILE", raising=False)
+    monkeypatch.setenv("CHAT_PASSWORD", "pw")
+    def load():
+        monkeypatch.setenv("CHAT_USER", "alice")
+        monkeypatch.setenv("CHAT_CAFILE", "ca.crt")
+    monkeypatch.setattr(cli, "load_dotenv", load)
+    cli.main(["rooms"], client_factory=RecordingClient)
