@@ -1,50 +1,85 @@
 import re
 from typing import Any
 
-REQUIRED_KEYS = {"name", "group", "payload", "expected"}
-ALLOWED_GROUPS = {"malformed", "boundary", "auth", "injection", "protocol", "other"}
-FORBIDDEN_PATTERNS = (
-    re.compile(r"(?i)\b(rm\s+-rf|subprocess|os\.system|eval\(|exec\()"),
-    re.compile(r"(?i)<script\b"),
-)
+ALLOWED_GROUPS = {"malformed", "protocol", "auth", "boundary", "injection"}
+
+# Chỉ chặn ở name / expected (lệnh lạ, prompt injection, script, SQL)
+META_DANGEROUS_PATTERNS = [
+    r"ignore\s+(previous|all)\s+(instructions|rules)",
+    r"\bact\s+as\s+admin\b",
+    r"\bsystem\s*:\s*",
+    r"<script\b",
+    r"\bjavascript:",
+    r"\bdrop\s+table\b",
+]
+_META_DANGEROUS_RE = re.compile("|".join(META_DANGEROUS_PATTERNS), re.IGNORECASE)
+
+# Chỉ chặn ở payload (lệnh nhắm vào máy local / rò rỉ key / URL ngoài)
+PAYLOAD_DANGEROUS_PATTERNS = [
+    r"\brm\s+-rf\b",
+    r"__import__",
+    r"\bos\.system\b",
+    r"\bsubprocess\b",
+    r"\bos\.getenv\b",
+    r"gemini_api_key",
+    r"https?://",
+]
+_PAYLOAD_DANGEROUS_RE = re.compile("|".join(PAYLOAD_DANGEROUS_PATTERNS), re.IGNORECASE)
+
+# Chỉ cho phép expected là mã lỗi số (vd: "400", "401", "413 +closed")
+_EXPECTED_RE = re.compile(r"^\d{3}(\s*\+[a-z]+)?$", re.IGNORECASE)
 
 
-def validate_case(case: Any) -> bool:
-    """Kiểm tra 1 ca fuzz sinh ra có đúng mẫu và không chứa nội dung lạ nguy hiểm."""
+def _is_safe_case(case: Any) -> bool:
     if not isinstance(case, dict):
         return False
-    if not REQUIRED_KEYS.issubset(case.keys()):
-        return False
-    if not all(
-        isinstance(case[k], str) and case[k].strip()
-        for k in ("name", "group", "expected")
-    ):
-        return False
-    if not isinstance(case["payload"], str):
+
+    required = ("name", "group", "payload", "expected")
+    if not all(k in case for k in required):
         return False
 
-    combined = f"{case['name']} {case['payload']} {case['expected']}"
-    for pattern in FORBIDDEN_PATTERNS:
-        if pattern.search(combined):
-            return False
+    name = case["name"]
+    group = case["group"]
+    payload = case["payload"]
+    expected = case["expected"]
+
+    if not all(isinstance(v, str) for v in (name, group, payload, expected)):
+        return False
+
+    # Không cho name rỗng
+    if not name.strip():
+        return False
+
+    # Chặn group không hợp lệ
+    if group.strip().lower() not in ALLOWED_GROUPS:
+        return False
+
+    # Chặn expected chứa lệnh lạ
+    if not _EXPECTED_RE.match(expected.strip()):
+        return False
+
+    # Chặn lệnh lạ ở name / expected
+    if _META_DANGEROUS_RE.search(f"{name}\n{expected}"):
+        return False
+
+    # Chặn lệnh nhắm vào máy local / key / URL ngoài ở payload
+    if _PAYLOAD_DANGEROUS_RE.search(payload):
+        return False
+
     return True
 
 
 def filter_safe_cases(cases: list[Any]) -> list[dict[str, str]]:
-    """Lọc giữ lại các ca hợp lệ và an toàn, chuẩn hóa group."""
+    """Chỉ giữ lại các ca fuzz đúng định dạng và an toàn cho máy chạy test."""
     safe: list[dict[str, str]] = []
-    for item in cases:
-        if not validate_case(item):
-            continue
-        group = item["group"].strip().lower()
-        if group not in ALLOWED_GROUPS:
-            group = "other"
-        safe.append(
-            {
-                "name": item["name"].strip(),
-                "group": group,
-                "payload": item["payload"],
-                "expected": item["expected"].strip(),
-            }
-        )
+    for case in cases:
+        if _is_safe_case(case):
+            safe.append(
+                {
+                    "name": case["name"].strip(),
+                    "group": case["group"].strip().lower(),
+                    "payload": case["payload"],
+                    "expected": case["expected"].strip(),
+                }
+            )
     return safe
