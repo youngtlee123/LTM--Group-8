@@ -1,8 +1,7 @@
 """Dòng lệnh gửi/nhận tin.
 
-Ví dụ (PowerShell):
-    $env:CHAT_PASSWORD = "..."
-    python -m client.cli --user alice --cafile certs/server.crt send general "xin chào"
+Ví dụ:
+    CHAT_PASSWORD=... python -m client.cli --user alice --cafile certs/server.crt send general "xin chào"
 """
 
 from __future__ import annotations
@@ -61,14 +60,17 @@ async def do_listen(client, args) -> None:
     await client.join(args.room)
     received = 0
     while args.count == 0 or received < args.count:
-        event = await client.next_event()  # chờ mãi, không thoát sau 30 s
+        event = await client.next_event()  # không giới hạn thời gian: --count 0 nghe mãi
+        data = event["data"]
         if event["type"] == T.MSG:
-            print(f'[{event["data"]["from"]}] {event["data"]["text"]}')
+            print(f'[{data["from"]}] {data["text"]}')
             received += 1
+        elif event["type"] == T.PRESENCE:
+            print(f'* {data["user"]} {data["event"]} {data["room"]}')
         elif event["type"] == T.ERROR:
-            raise ChatError(event["data"].get("code", 0), event["data"].get("message", ""))
+            print(f'Lỗi {data["code"]}: {data["message"]}', file=sys.stderr)
         elif event["type"] == CLOSED:
-            raise ConnectionError("máy chủ đã đóng kết nối")
+            raise ConnectionError(data.get("reason", "máy chủ đã đóng kết nối"))
 
 
 ACTIONS = {"rooms": do_rooms, "send": do_send, "history": do_history, "listen": do_listen}
@@ -78,19 +80,13 @@ async def run(args, client_factory=ChatClient) -> None:
     client = client_factory(args.host, args.port, args.cafile)
     try:
         await client.connect()
-        await client.login(args.user, get_password())
+        await client.auth(args.user, get_password())
         await ACTIONS[args.action](client, args)
     finally:
         await client.close()
 
 
 def main(argv=None, client_factory=ChatClient) -> None:
-    try:  # doc CHAT_USER, CHAT_CAFILE, CHAT_PASSWORD tu .env neu co
-        from dotenv import load_dotenv
-
-        load_dotenv()
-    except ImportError:
-        pass
     args = build_parser().parse_args(argv)
     if not args.user:
         sys.exit("Thiếu --user hoặc biến CHAT_USER")
@@ -99,11 +95,11 @@ def main(argv=None, client_factory=ChatClient) -> None:
     try:
         asyncio.run(run(args, client_factory))
     except ChatError as exc:
-        sys.exit(f"Lỗi {exc.code}: {exc.message}")
-    except (ConnectionError, TimeoutError, OSError) as exc:
+        sys.exit(f"Lỗi {int(exc.code)}: {exc.message}")
+    except (ConnectionError, TimeoutError) as exc:
         sys.exit(f"Mất kết nối: {exc}")
     except KeyboardInterrupt:
-        pass
+        print()  # Ctrl+C khi đang listen là cách thoát bình thường
 
 
 if __name__ == "__main__":
