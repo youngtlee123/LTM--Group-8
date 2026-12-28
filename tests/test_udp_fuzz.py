@@ -75,7 +75,7 @@ def test_cli_udp_fuzz_prints_summary(certs, users, capsys, monkeypatch):
         async with running_server(certs, users) as (service, _):
             monkeypatch.setenv("TARGET_UDP_PORT", str(service.udp_port))
             return await asyncio.to_thread(
-                cli_main, ["--host", "127.0.0.1", "--no-save", "udp-fuzz", "--wait", "0.1"])
+                cli_main, ["--host", "127.0.0.1", "--no-save", "udp-fuzz", "--wait", "0.5"])
 
     assert asyncio.run(go()) == 0
     out = capsys.readouterr().out

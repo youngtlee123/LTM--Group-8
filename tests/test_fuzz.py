@@ -50,6 +50,7 @@ def _failed(result):
 def test_v0_bi_bat_loi(cert):
     failed = _failed(asyncio.run(_run("v0", cert)))
     assert EXPECTED_V0 <= failed.keys(), failed
+    assert failed["13_id_string"] == "trả PONG"
 
 
 def test_v1_sach(cert):

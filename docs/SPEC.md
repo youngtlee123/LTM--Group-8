@@ -52,7 +52,7 @@ Dữ liệu: chỉ tài khoản và tin nhắn **mô phỏng**; công cụ chỉ
 | L6 | Lỗi lạ làm rơi kết nối | `11_data_string`, `12_data_array` | `dropped` | Bắt mọi exception, trả 500, ghi log |
 | L7 | Không giới hạn tốc độ gửi tin | `L7_rate_limit` (gửi dồn 40 `SEND` liền nhau, không chờ `ACK`) | `wrong_reply` (cả 40 tin đều `ACK` và phát tán cho cả phòng) | Token bucket mỗi kết nối: 10 tin/s, dồn tối đa 20 (`RATE_PER_SEC`, `RATE_BURST`), quá thì trả 429 và giữ kết nối |
 | L8 | Thời gian chờ `AUTH` tính lại sau mỗi khung | `16_ping_only` | `hang` (gửi PING đều đặn thì giữ kết nối mãi) | Tính một thời hạn từ lúc mở kết nối, trả 408 và đóng (**lỗi thật**, AI phát hiện khi rà code) |
-| L9 | Tên phòng có ký tự xuống dòng ở cuối vẫn được chấp nhận | `23_room_newline` | `wrong_reply` (trả JOINED) | Dùng `ROOM_RE.fullmatch`, trả 400 (**lỗi thật**, AI phát hiện khi rà code) |
+| L9 | Tên phòng có ký tự xuống dòng ở cuối vẫn được chấp nhận | `23_room_newline` | Trước khi sửa: `wrong_reply` (trả JOINED). Hiện nay: trả 400, vì bản sửa áp dụng cho cả v0 và v1 | Dùng `ROOM_RE.fullmatch`, trả 400 (**lỗi thật**, AI phát hiện khi rà code) |
 
 Nhóm nên **tìm thêm lỗi thật** bằng ca do AI sinh và ghi vào bảng này (mục 7 báo cáo).
 

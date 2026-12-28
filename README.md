@@ -113,7 +113,7 @@ Toàn bộ cấu hình đọc từ `.env` (mẫu ở [`.env.example`](.env.examp
 | `SPEC_FILE` | `docs/PROTOCOL.md` | Đặc tả AI đọc để sinh ca |
 | `AI_PROVIDER`, `AI_MODEL`, `AI_TIMEOUT` | `gemini`, `gemini-3.8-flash`, `60` | AI sinh ca; quá hạn hoặc lỗi thì dùng bộ sinh dự phòng |
 | `AI_FALLBACK_MODEL` | `gemini-3.5-flash-lite` | Model dự phòng khi `AI_MODEL` hết lượt gọi (HTTP 429) |
-| `GEMINI_API_KEY` | (trống) | Khóa API. Bỏ trống thì AI chạy chế độ dự phòng |
+| `GEMINI_API_KEY` | (trống) | Khóa API. Bỏ trống thì AI chạy chế độ dự phòng. **Không đẩy khóa lên repo**; mỗi người tự lấy khóa trên [AI Studio](https://aistudio.google.com/apikey) |
 | `SSLKEYLOGFILE` | (tắt) | Chỉ dùng trong lab để Wireshark giải mã TLS khi chụp ảnh |
 
 > Mặc định sử dụng `gemini-3.8-flash`. Khi gặp giới hạn lượt gọi (HTTP 429), hệ thống tự động chuyển sang `gemini-3.5-flash-lite` (hoặc bạn có thể đặt `AI_MODEL=gemini-3.5-flash-lite` trong file `.env`).

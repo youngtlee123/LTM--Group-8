@@ -105,7 +105,7 @@ async def _connect(s: Settings, ctx):
 async def _read(reader, timeout):
     """Trả thông điệp, "closed" hoặc None (hết giờ)."""
     try:
-        m = await asyncio.wait_for(P.read_frame(reader), timeout)
+        m = await asyncio.wait_for(P.read_frame(reader, strict=False), timeout)
     except asyncio.TimeoutError:
         return None
     except (OSError, EOFError, P.ProtocolError):
@@ -125,9 +125,9 @@ async def _alive(s, ctx) -> bool:
 
 
 async def _observe(case: Case, s, ctx, user, wait, auth_timeout):
-    """Trả (mã lỗi đầu tiên hoặc None, máy chủ đã đóng kết nối hay chưa)."""
+    """Trả (mã lỗi đầu tiên hoặc None, máy chủ đã đóng chưa, loại trả lời cuối)."""
     reader, writer = await _connect(s, ctx)
-    code, closed, pinger = None, False, None
+    code, closed, pinger, last = None, False, None, None
     loop = asyncio.get_running_loop()
     try:
         if case.login:
@@ -137,7 +137,7 @@ async def _observe(case: Case, s, ctx, user, wait, auth_timeout):
                 raise RuntimeError(f"Không đăng nhập được bằng {user}: {reply}")
         writer.write(b"".join(case.frames))
         if case.hangup:
-            return None, False
+            return None, False, None
         if case.keepalive:
             async def ping():
                 while True:
@@ -152,6 +152,8 @@ async def _observe(case: Case, s, ctx, user, wait, auth_timeout):
             if reply == "closed":
                 closed = True
                 break
+            if reply.get("id") is not None:
+                last = reply.get("type")
             if reply.get("type") == P.T.ERROR and code is None:
                 code = int(reply.get("data", {}).get("code", 0))
                 if not case.close:
@@ -160,13 +162,14 @@ async def _observe(case: Case, s, ctx, user, wait, auth_timeout):
         if pinger:
             pinger.cancel()
         writer.close()
-    return code, closed
+    return code, closed, last
 
 
 async def run_case(case, s, ctx, user, wait, auth_timeout) -> dict:
-    code, closed = await _observe(case, s, ctx, user, wait, auth_timeout)
+    code, closed, last = await _observe(case, s, ctx, user, wait, auth_timeout)
     reaction = (f"ERROR {code}" if code is not None else "đóng" if closed
-                else "ngắt từ client" if case.hangup else "không báo lỗi/treo")
+                else "ngắt từ client" if case.hangup
+                else f"trả {last}" if last and not case.wait_auth else "không báo lỗi/treo")
     if code is not None and closed:
         reaction += " + đóng"
     if case.expect == SURVIVE:
