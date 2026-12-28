@@ -353,4 +353,4 @@ def test_cli_loads_dotenv_before_parsing(monkeypatch):
         monkeypatch.setenv("CHAT_USER", "alice")
         monkeypatch.setenv("CHAT_CAFILE", "ca.crt")
     monkeypatch.setattr(cli, "load_dotenv", load)
-    cli.main(["rooms"], client_factory=RecordingClient)
+    cli.main(["ping"], client_factory=RecordingClient)
