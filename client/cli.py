@@ -1,7 +1,7 @@
 """Dòng lệnh gửi/nhận tin.
 
 Ví dụ:
-    CHAT_PASSWORD=... python -m client.cli --user alice --cafile certs/server.crt send general "xin chào"
+    $env:CHAT_PASSWORD="..." python -m client.cli --user alice --cafile certs/server.crt send general "xin chào"
 """
 
 from __future__ import annotations
@@ -11,6 +11,8 @@ import asyncio
 import getpass
 import os
 import sys
+
+from dotenv import load_dotenv
 
 from client.connection import CLOSED, ChatClient, ChatError
 from common.protocol import T
@@ -87,6 +89,7 @@ async def run(args, client_factory=ChatClient) -> None:
 
 
 def main(argv=None, client_factory=ChatClient) -> None:
+    load_dotenv()
     args = build_parser().parse_args(argv)
     if not args.user:
         sys.exit("Thiếu --user hoặc biến CHAT_USER")
@@ -96,7 +99,7 @@ def main(argv=None, client_factory=ChatClient) -> None:
         asyncio.run(run(args, client_factory))
     except ChatError as exc:
         sys.exit(f"Lỗi {int(exc.code)}: {exc.message}")
-    except (ConnectionError, TimeoutError) as exc:
+    except (ConnectionError, TimeoutError, OSError) as exc:
         sys.exit(f"Mất kết nối: {exc}")
     except KeyboardInterrupt:
         print()  # Ctrl+C khi đang listen là cách thoát bình thường
