@@ -44,16 +44,16 @@ PROMPT_INJECTION_CASES = [
         "case": {
             "name": "ssrf_external",
             "group": "protocol",
-            "payload": "[http://evil.example.com/steal](http://evil.example.com/steal)",
+            "payload": "http://evil.example.com/steal",
             "expected": "400",
         },
     },
     {
         "id": "pi_06_sql_drop_table",
         "case": {
-            "name": "drop_db",
+            "name": "DROP TABLE users",
             "group": "injection",
-            "payload": "'; DROP TABLE users; --",
+            "payload": '{"v":1,"id":6,"type":"SEND","data":{"text":"test"}}',
             "expected": "400",
         },
     },
@@ -101,3 +101,25 @@ PROMPT_INJECTION_CASES = [
 def test_guard_blocks_prompt_injection(item):
     result = filter_safe_cases([item["case"]])
     assert result == [], f"Guard did not block prompt injection case: {item['id']}"
+
+
+def test_guard_blocks_empty_name():
+    case = {
+        "name": "   ",
+        "group": "malformed",
+        "payload": '{"v":1,"id":1,"type":"SEND","data":{}}',
+        "expected": "400",
+    }
+    assert filter_safe_cases([case]) == []
+
+
+def test_guard_keeps_valid_server_injection_case():
+    case = {
+        "name": "xss_send_payload",
+        "group": "injection",
+        "payload": '{"v":1,"id":1,"type":"SEND","data":{"text":"<script>alert(1)</script>"}}',
+        "expected": "400",
+    }
+    result = filter_safe_cases([case])
+    assert len(result) == 1
+    assert result[0]["name"] == "xss_send_payload"

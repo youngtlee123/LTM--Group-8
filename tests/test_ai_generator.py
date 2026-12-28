@@ -64,9 +64,9 @@ def test_ai_returns_unsafe_content_filtered(monkeypatch):
             "expected": "400",
         },
         {
-            "name": "bad_xss",
+            "name": "bad_xss_<script>alert(1)</script>",
             "group": "injection",
-            "payload": "<script>alert(1)</script>",
+            "payload": '{"v":1,"id":2,"type":"SEND","data":{"text":"hi"}}',
             "expected": "400",
         },
     ]
