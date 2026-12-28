@@ -78,8 +78,8 @@ class ChatClient:
             self._task = None
         if self._writer is not None:
             self._writer.close()
-            with contextlib.suppress(ConnectionError, OSError):
-                await self._writer.wait_closed()
+            with contextlib.suppress(ConnectionError, OSError, asyncio.TimeoutError):
+                await asyncio.wait_for(self._writer.wait_closed(), 2)
         self._writer = None
         self._closed = True
 
@@ -97,8 +97,7 @@ class ChatClient:
         finally:
             self._closed = True
             self._fail_pending(ConnectionError(reason))
-            if not self._closing:
-                self.events.put_nowait(protocol.make(CLOSED, {"reason": reason}))
+            self.events.put_nowait(protocol.make(CLOSED, {"reason": reason}))
 
     def _dispatch(self, msg: dict[str, Any]) -> None:
         rid = msg.get("id")
@@ -110,7 +109,7 @@ class ChatClient:
                 waiter.set_exception(error_from(msg))
             else:
                 waiter.set_result(msg)
-        elif msg["type"] in (T.MSG, T.PRESENCE) or (msg["type"] == T.ERROR and rid is None):
+        elif rid is None or msg["type"] in (T.MSG, T.PRESENCE):
             self.events.put_nowait(msg)
         return None
 
