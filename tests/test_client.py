@@ -266,6 +266,9 @@ class RecordingClient:
 
     async def close(self):
         RecordingClient.calls.append(("close",))
+        
+    async def list_rooms(self):
+        return []
 
 
 def test_cli_password_from_env_and_send(monkeypatch):
