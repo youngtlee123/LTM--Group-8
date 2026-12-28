@@ -105,3 +105,25 @@ def test_websocket_refuses_bad_token_or_unknown_run(dash, frame, run_id, code):
         with pytest.raises(WebSocketDisconnect) as info:
             ws.receive_json()
     assert info.value.code == code
+
+
+def test_web_page_and_assets_are_served_without_external_hosts(dash):
+    page = dash.get("/")
+    assert page.status_code == 200
+    assert page.headers["content-security-policy"] == "default-src 'self'"
+    for name in ("app.js", "style.css"):
+        assert f"/static/{name}" in page.text
+        asset = dash.get(f"/static/{name}")
+        assert asset.status_code == 200 and "https://" not in asset.text
+
+
+@pytest.mark.parametrize("body,event_type,field", [
+    ({"kind": "load", "clients": 4, "rooms": 1, "messages": 6, "interval": 0.15}, "sample", "delivered_per_s"),
+    ({"kind": "udp", "clients": 2, "packets": 30, "interval": 0.02}, "sample", "received_per_s"),
+    ({"kind": "ramp", "steps": [2, 4]}, "step", "server"),
+])
+def test_run_sends_chart_data(dash, body, event_type, field):
+    token = _login(dash)
+    run_id = dash.post("/api/runs", json=body, headers=_auth(token)).json()["id"]
+    charts = [e for e in _watch(dash, run_id, token) if e["type"] == event_type]
+    assert charts and all(field in e for e in charts)

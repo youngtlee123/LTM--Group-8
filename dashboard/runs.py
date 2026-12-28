@@ -140,12 +140,16 @@ class RunManager:
         def progress(message: str) -> None:
             run.emit({"type": "progress", "message": message})
 
+        def sample(data: dict[str, Any]) -> None:
+            run.emit({"type": "sample", **data})
+
         if req.kind == "load":
             interval = 0.15 if req.interval is None else req.interval
             return await run_load(self.settings, req.clients, req.rooms, req.messages, interval,
-                                  self.users, progress=progress)
+                                  self.users, progress=progress, on_sample=sample)
         if req.kind == "ramp":
-            return await run_ramp(self.settings, req.steps, self.users, progress=progress)
+            return await run_ramp(self.settings, req.steps, self.users, progress=progress,
+                                  on_step=lambda step: run.emit({"type": "step", **step}))
         interval = 0.005 if req.interval is None else req.interval
         progress(f"đang gửi {req.clients} x {req.packets} gói UDP")
-        return await run_udp(self.settings, req.clients, req.packets, interval)
+        return await run_udp(self.settings, req.clients, req.packets, interval, on_sample=sample)

@@ -11,6 +11,8 @@ import os
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from common import protocol as P
@@ -25,6 +27,9 @@ from target.config import Config
 WS_AUTH_TIMEOUT = 10.0
 WS_UNAUTHORIZED = 4401
 WS_NOT_FOUND = 4404
+STATIC_DIR = Path(__file__).parent / "static"
+# Trang giao diện chỉ tải file của chính dashboard (không dùng CDN, chạy được trong mạng lab)
+UI_HEADERS = {"Content-Security-Policy": "default-src 'self'", "X-Content-Type-Options": "nosniff"}
 
 
 class LoginRequest(BaseModel):
@@ -68,6 +73,12 @@ def build_app(settings: Settings, auth: AuthService, max_clients: int = 1000,
         if run is None:
             raise HTTPException(404, "không có đợt này")
         return run
+
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+    @app.get("/", include_in_schema=False)
+    async def index() -> FileResponse:
+        return FileResponse(STATIC_DIR / "index.html", headers=UI_HEADERS)
 
     @app.post("/api/login")
     async def login(body: LoginRequest) -> dict:

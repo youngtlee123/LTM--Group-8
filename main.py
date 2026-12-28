@@ -62,7 +62,7 @@ async def run_dashboard() -> None:
     host, port = os.getenv("DASHBOARD_HOST", "127.0.0.1"), int(os.getenv("DASHBOARD_PORT", "8443"))
     server = uvicorn.Server(uvicorn.Config(build_app_from_env(), host=host, port=port, log_level="info",
                                            ssl_certfile=cert, ssl_keyfile=key))
-    log.info("Dashboard: https://%s:%s/docs  (WebSocket: wss://%s:%s/ws/runs/<id>)", host, port, host, port)
+    log.info("Dashboard: https://%s:%s/  (API: /docs, WebSocket: wss://%s:%s/ws/runs/<id>)", host, port, host, port)
     await server.serve()
 
 

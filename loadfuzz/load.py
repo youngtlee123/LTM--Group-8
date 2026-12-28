@@ -14,6 +14,7 @@ from typing import Any
 
 from common import protocol as P
 
+from .sampler import Sampler
 from .server_monitor import ServerMonitor, find_server_pid
 from .session import ServerError, Session, error_key, make_ssl_context
 from .settings import Settings
@@ -59,7 +60,7 @@ class _Client:
 
 async def run_load(settings: Settings, clients: int = 50, rooms: int = 5, messages: int = 20,
                    interval: float = 0.15, users: int = DEFAULT_USERS, drain: float = 3.0,
-                   concurrency: int = CONNECT_CONCURRENCY, progress=None) -> dict[str, Any]:
+                   concurrency: int = CONNECT_CONCURRENCY, progress=None, on_sample=None) -> dict[str, Any]:
     """Mở `clients` kết nối, chia vào `rooms` phòng, mỗi client gửi `messages` tin cách nhau `interval` giây.
 
     Độ trễ phát tán = thời điểm nhận MSG - client_ts do người gửi ghi (cùng đồng hồ khi chạy một máy).
@@ -139,6 +140,9 @@ async def run_load(settings: Settings, clients: int = 50, rooms: int = 5, messag
     if progress:
         progress(f"đã vào phòng: {len(live)}/{clients} client ({setup_s:.1f}s)")
 
+    sampler = Sampler(on_sample, lambda: {"acked": sum(c.acked for c in live),
+                                          "delivered": sum(c.received_others for c in live)}, broadcast_ms)
+    sampler.start()
     t_send = time.perf_counter()
     await asyncio.gather(*(send_loop(c) for c in live))
     send_s = time.perf_counter() - t_send
@@ -149,6 +153,7 @@ async def run_load(settings: Settings, clients: int = 50, rooms: int = 5, messag
     while time.perf_counter() < deadline and sum(c.received_others for c in live) < expected:
         await asyncio.sleep(0.05)
     delivered = sum(c.received_others for c in live)
+    await sampler.stop()
 
     await asyncio.gather(*(c.session.close() for c in live if c.session))
 
@@ -225,7 +230,7 @@ async def _open_many(settings: Settings, ctx, n: int, users: int, concurrency: i
 
 async def run_ramp(settings: Settings, steps: list[int], users: int = DEFAULT_USERS, threshold: float = 0.99,
                    hold: float = 0.5, concurrency: int = CONNECT_CONCURRENCY, timeout: float = 20.0,
-                   progress=None, server_pid: int | None = None) -> dict[str, Any]:
+                   progress=None, server_pid: int | None = None, on_step=None) -> dict[str, Any]:
     """Tăng dần số kết nối đồng thời theo `steps`; dừng ở bước đầu tiên có tỷ lệ thành công < `threshold`.
 
     Thành công = bắt tay TLS + AUTH + PING/PONG xong và kết nối vẫn mở. Mỗi bước mở lại từ đầu.
@@ -260,6 +265,8 @@ async def run_ramp(settings: Settings, steps: list[int], users: int = DEFAULT_US
         results.append(step)
         if progress:
             progress(f"{n:>5} kết nối: ok {still}/{n} ({rate:.1%}) trong {elapsed:.1f}s, lỗi: {dict(errors) or '-'}")
+        if on_step:
+            on_step(step)
         await asyncio.gather(*(s.close() for s in alive))
         if rate < threshold:
             stopped_at = n
