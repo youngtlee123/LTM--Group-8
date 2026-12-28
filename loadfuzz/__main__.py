@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import logging
 import sys
 
 from .ai.generator import generate_fuzz_cases
@@ -105,6 +106,8 @@ def print_udp_fuzz(r: dict) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    logging.basicConfig(format="%(message)s")
+    logging.getLogger("loadfuzz.ai").setLevel(logging.INFO)  # hiện token, thời gian, lý do lỗi AI
     if args.command == "table":
         print(f"Đã lưu: {write_table(args.v0_json, args.v1_json)}")
         return 0

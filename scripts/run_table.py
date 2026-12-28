@@ -5,6 +5,7 @@ Cách dùng (chạy ở thư mục gốc repo): python scripts/run_table.py v0|v
 
 import asyncio
 import json
+import logging
 import sys
 from pathlib import Path
 
@@ -32,6 +33,8 @@ def main() -> int:
     if len(sys.argv) != 2 or sys.argv[1] not in ("v0", "v1"):
         print("Cách dùng: python scripts/run_table.py v0|v1", file=sys.stderr)
         return 2
+    logging.basicConfig(format="%(message)s")
+    logging.getLogger("loadfuzz.ai").setLevel(logging.INFO)  # hiện token, thời gian, lý do lỗi AI
     asyncio.run(run(sys.argv[1]))
     return 0
 
