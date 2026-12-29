@@ -169,7 +169,8 @@ Mã nguồn: [`dashboard/app.py`](../dashboard/app.py). Chạy trên HTTPS/WSS c
 | POST | `/api/runs` | `{kind: load\|ramp\|udp\|fuzz, clients, rooms, messages, interval, steps, packets, use_ai, ai_cases}` → 202 `{id}`; 409 nếu đang có đợt khác chạy |
 | GET | `/api/runs`, `/api/runs/{id}` | Danh sách, chi tiết (sự kiện, kết quả) |
 | POST | `/api/cases/generate` | `{n}` → ca AI đề xuất (xem trước, chưa chạy) |
-| WS | `/ws/runs/{id}` | Khung đầu client gửi `{"token": "..."}` (không để token trên URL); máy chủ đẩy sự kiện `progress`, `sample` (load/udp, mỗi 0,5 s), `step` (ramp), kết thúc bằng `{"type":"done"}`. Token sai: đóng mã 4401; không có đợt: 4404 |
+| WS | `/ws/runs/{id}` | Khung đầu client gửi `{"token": "..."}` (không để token trên URL); máy chủ đẩy sự kiện `progress`, `sample` (load/udp, mỗi 0,5 s), `step` (ramp), `case` (fuzz), kết thúc bằng `{"type":"done"}`. Token sai: đóng mã 4401; không có đợt: 4404 |
+| POST | `/api/runs/{id}/cancel` | Hủy đợt đang chạy (chỉ người tạo): 403 người khác, 409 đã kết thúc. Mỗi đợt tối đa 5 phút; trạng thái `done`, `error`, `cancelled`, `timeout` |
 | GET | `/` | Giao diện web (đăng nhập, tạo đợt, biểu đồ trực tiếp) |
 
 Dashboard **không nhận địa chỉ đích từ người dùng**: chỉ bắn vào `TARGET_HOST:TARGET_TCP_PORT` trong `.env`.

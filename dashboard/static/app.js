@@ -3,14 +3,45 @@
 const $ = (selector) => document.querySelector(selector);
 let token = null;   // chỉ giữ trong bộ nhớ: tải lại trang là phải đăng nhập lại
 let socket = null;
+let watching = null;   // id đợt đang xem
+const ERROR_MS = 10000;   // dòng báo lỗi tự ẩn sau 10 s
+const REFRESH_MS = 10000;   // chu kỳ cập nhật trạng thái máy chủ mẫu và danh sách đợt
+const STATUS_TEXT = { running: "đang chạy", done: "xong", error: "lỗi", cancelled: "đã hủy", timeout: "quá 5 phút" };
 let points = { latency: [], rate: [] };
+
+function showError(element, message) {
+  element.textContent = message;
+  clearTimeout(element.timer);
+  if (message) element.timer = setTimeout(() => showError(element, ""), ERROR_MS);
+}
+
+function clearErrors() {
+  document.querySelectorAll(".error").forEach((element) => showError(element, ""));
+}
+
+// Token hết hạn: quên token, đóng WebSocket và hiện lại ô đăng nhập (đợt đang chạy vẫn chạy trên máy chủ)
+function endSession() {
+  token = null;
+  closeSocket();
+  clearErrors();
+  $("#app").hidden = true;
+  $("#cancel").hidden = true;
+  $("#login").hidden = false;
+  $("#login .error").textContent = "Phiên đã hết hạn, hãy đăng nhập lại.";
+}
+
+function closeSocket() {
+  if (socket) { socket.onmessage = socket.onclose = null; socket.close(); socket = null; }
+}
 
 async function api(path, body) {
   const headers = {};
-  if (token) headers.Authorization = `Bearer ${token}`;
+  const used = token;
+  if (used) headers.Authorization = `Bearer ${used}`;
   if (body) headers["Content-Type"] = "application/json";
   const res = await fetch(path, { method: body ? "POST" : "GET", headers, body: body && JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && used && used === token) endSession();
   if (!res.ok) {
     const detail = Array.isArray(data.detail) ? data.detail.map((d) => d.msg).join("; ") : data.detail;
     throw new Error(detail || `Lỗi HTTP ${res.status}`);
@@ -83,6 +114,11 @@ function redraw() {
 function setupCharts(kind) {
   points = { latency: [], rate: [] };
   xLabel = kind === "ramp" ? "kết nối" : "s";
+  $("#charts").hidden = kind === "fuzz";
+  if (kind === "fuzz") {
+    $("#result").replaceChildren();
+    return;
+  }
   const titles = {
     load: ["Độ trễ phát tán (ms)", "Thông lượng (mỗi giây)", "tin được ACK", "tin được phát tán"],
     udp: ["RTT (ms)", "Thông lượng (gói mỗi giây)", "gói gửi", "gói nhận"],
@@ -122,7 +158,16 @@ function onStep(s) {
           server.cpu_avg_percent ?? "không đo", server.rss_max_mb ?? "không đo"]);
 }
 
+function onCase(c) {
+  if (!$("#result").rows.length) addRow(["Ca", "Nhóm", "Kỳ vọng", "Phản ứng", "Đánh giá"], "th");
+  addRow([c.name, c.group, c.expected, c.reaction, c.ok ? "Đạt" : "LỖI"]);
+  if (!c.ok) $("#result").rows[$("#result").rows.length - 1].className = "fail";
+}
+
+const SOURCES = { fixed: "bộ ca cố định", llm: "AI (Gemini)", fallback: "ca dự phòng (không gọi được AI)" };
+
 const RESULT_FIELDS = {
+  fuzz: (r) => [["Số ca", r.cases], ["Số lỗi", r.bugs], ["Nguồn ca", SOURCES[r.source]]],
   load: (r) => [["Kết nối", r.connected], ["Tin được ACK", `${r.acked}/${r.sent}`],
     ["Tỷ lệ giao tin", `${(r.delivery_rate * 100).toFixed(2)}%`], ["Tin/s", r.throughput_msgs_per_s],
     ["p50 / p95 / p99 (ms)", [r.broadcast_latency_ms.p50, r.broadcast_latency_ms.p95, r.broadcast_latency_ms.p99].join(" / ")],
@@ -135,8 +180,11 @@ const RESULT_FIELDS = {
 };
 
 function watch(id, kind) {
-  if (socket) { socket.onmessage = socket.onclose = null; socket.close(); }
+  closeSocket();
   setupCharts(kind);
+  watching = id;
+  $("#cancel").hidden = true;
+  showError($("#cancel-error"), "");
   $("#status").textContent = `Đợt ${id} (${kind}): đang chạy…`;
   socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/runs/${id}`);
   let finished = false;
@@ -146,24 +194,30 @@ function watch(id, kind) {
     if (event.type === "progress") $("#status").textContent = `Đợt ${id}: ${event.message}`;
     else if (event.type === "sample") onSample(kind, event);
     else if (event.type === "step") onStep(event);
+    else if (event.type === "case") onCase(event);
     else if (event.type === "done") {
       finished = true;
-      $("#status").textContent = event.status === "done" ? `Đợt ${id} (${kind}) đã xong.` : `Đợt ${id} lỗi: ${event.error}`;
+      $("#cancel").hidden = true;
+      $("#status").textContent = event.status === "error" ? `Đợt ${id} lỗi: ${event.error}`
+        : `Đợt ${id} (${kind}): ${STATUS_TEXT[event.status]}.`;
       if (event.result) RESULT_FIELDS[kind](event.result).forEach((row) => addRow(row));
       showHistory();
     }
   };
-  socket.onclose = () => {
+  socket.onclose = (closed) => {
+    if (closed.code === 4401) return endSession();
     if (!finished) $("#status").textContent = `Mất kết nối tới đợt ${id}. Bấm vào đợt đó để xem lại.`;
   };
 }
 
 async function showHistory() {
   const runs = await api("/api/runs");
+  const current = runs.find((run) => run.id === watching);
+  $("#cancel").hidden = !current || current.status !== "running";
   $("#history").replaceChildren(...runs.map((run) => {
     const li = document.createElement("li"), button = document.createElement("button");
     button.type = "button";
-    button.textContent = `Đợt ${run.id}: ${run.kind}, ${run.status === "running" ? "đang chạy" : run.status === "done" ? "xong" : "lỗi"}`;
+    button.textContent = `Đợt ${run.id}: ${run.kind}, ${STATUS_TEXT[run.status]}`;
     button.onclick = () => watch(run.id, run.kind);
     li.append(button);
     return li;
@@ -186,11 +240,11 @@ function onSubmit(selector, action) {
     event.preventDefault();
     const button = form.querySelector("button"), error = form.querySelector(".error");
     button.disabled = true;
-    error.textContent = "";
+    showError(error, "");
     try {
       await action(form.elements);
     } catch (problem) {
-      error.textContent = problem.message;
+      showError(error, problem.message);
     }
     button.disabled = false;
   });
@@ -208,7 +262,9 @@ onSubmit("#login", async (f) => {
 onSubmit("#run", async (f) => {
   const kind = f.kind.value;
   const body = { kind };
-  if (kind === "ramp") {
+  if (kind === "fuzz") {
+    body.use_ai = f.use_ai.checked;
+  } else if (kind === "ramp") {
     body.steps = f.steps.value.split(",").filter((s) => s.trim()).map(Number);
   } else {
     const names = kind === "load" ? ["clients", "rooms", "messages"] : ["clients", "packets"];
@@ -220,7 +276,29 @@ onSubmit("#run", async (f) => {
   await showHistory();
 });
 
+$("#cancel").addEventListener("click", async () => {
+  const button = $("#cancel");
+  button.disabled = true;
+  try {
+    await api(`/api/runs/${watching}/cancel`, {});
+  } catch (problem) {
+    if (token) showError($("#cancel-error"), problem.message);
+  }
+  button.disabled = false;
+});
+
+async function refresh() {
+  if (!document.hidden) {
+    await showHealth();
+    // Gọi API cần đăng nhập nên cũng phát hiện được phiên hết hạn
+    if (token) await showHistory().catch(() => {});
+  }
+  setTimeout(refresh, REFRESH_MS);   // hẹn lần sau khi lần này xong, không chồng yêu cầu
+}
+
+// Sửa biểu mẫu là xóa dòng lỗi cũ
+document.querySelectorAll("form").forEach((form) => form.addEventListener("input", clearErrors));
 $("#run").elements.kind.addEventListener("change", showFields);
 window.addEventListener("resize", redraw);
 showFields();
-showHealth();
+refresh();

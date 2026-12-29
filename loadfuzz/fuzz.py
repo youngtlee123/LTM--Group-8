@@ -198,21 +198,28 @@ def ai_cases(raw: list[dict]) -> list[Case]:
 
 
 async def run_fuzz(s: Settings, cases: list[Case] | None = None, user: str = "load01",
-                   wait: float = 3.0, auth_timeout: float | None = None) -> dict:
+                   wait: float = 3.0, auth_timeout: float | None = None, on_result=None) -> dict:
     auth_timeout = auth_timeout or float(os.getenv("AUTH_TIMEOUT", "10"))
     ctx = make_ssl_context(s.cafile)
     if not await _alive(s, ctx):
         raise RuntimeError(f"Không PING được {s.host}:{s.tcp_port}")
     default = cases is None
-    results = [await run_case(c, s, ctx, user, wait, auth_timeout)
-               for c in (build_cases() + [rate_case()] if default else cases)]
+    results = []
+    for c in (build_cases() + [rate_case()] if default else cases):
+        results.append(await run_case(c, s, ctx, user, wait, auth_timeout))
+        if on_result:
+            on_result(results[-1])
     if default:
         picked = [c for c in UDP_CASES if c.name in ("wrong_magic", "short_by_one")]
         udp = await run_udp_fuzz(s, cases=picked)
         if udp["unreachable"]:
             raise RuntimeError("Không nhận được ECHO UDP")
-        results += [{**r, "name": f"{n}_udp_{r['name']}", "group": "UDP"}
-                    for n, r in zip((26, 27), udp["results"])]
+        udp_results = [{**r, "name": f"{n}_udp_{r['name']}", "group": "UDP"}
+                       for n, r in zip((26, 27), udp["results"])]
+        for r in udp_results:
+            if on_result:
+                on_result(r)
+        results += udp_results
         results.sort(key=lambda r: (r["name"].startswith("L"), r["name"]))
     return {"cases": len(results), "bugs": sum(not r["ok"] for r in results), "results": results}
 
