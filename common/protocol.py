@@ -110,6 +110,11 @@ def decode_body(body: bytes, strict: bool = True) -> dict[str, Any]:
         msg = json.loads(body.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ProtocolError(ErrorCode.BAD_REQUEST, f"invalid JSON: {exc}") from None
+    except ValueError:
+        # JSON có số nguyên hơn 4300 chữ số: json.loads ném ValueError thường.
+        if not strict:
+            raise
+        raise ProtocolError(ErrorCode.BAD_REQUEST, "number too long") from None
     except RecursionError:
         # Lỗi thật do fuzzing tìm ra trên khung A05: JSON lồng ~2000 tầng làm
         # json.loads ném RecursionError (không phải JSONDecodeError) và rơi kết nối.
@@ -127,6 +132,12 @@ def decode_body(body: bytes, strict: bool = True) -> dict[str, Any]:
         raise ProtocolError(ErrorCode.BAD_REQUEST, "'data' must be an object")
     if "id" in msg and not isinstance(msg["id"], int):
         raise ProtocolError(ErrorCode.BAD_REQUEST, "'id' must be an integer")
+    if b"\\u" in body:
+        # "\ud800" đứng lẻ giải mã được nhưng không mã hóa lại UTF-8 được khi phát tán.
+        try:
+            dumps(msg)
+        except (UnicodeEncodeError, RecursionError):
+            raise ProtocolError(ErrorCode.BAD_REQUEST, "invalid unicode") from None
     return msg
 
 

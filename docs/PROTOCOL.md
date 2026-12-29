@@ -2,7 +2,7 @@
 
 Đề B16 kiểm thử **một giao thức tự thiết kế**. Nhóm dùng giao thức chat nhiều phòng dưới đây làm
 "máy chủ mẫu" (`target/`). Bộ công cụ `loadfuzz/` vừa nói đúng giao thức này để sinh tải, vừa cố tình
-nói sai để tìm lỗi. Tài liệu này cũng là **đầu vào cho AI sinh ca kiểm thử** (`loadfuzz/ai/casegen.py`),
+nói sai để tìm lỗi. Tài liệu này cũng là **đầu vào cho AI sinh ca kiểm thử** (`loadfuzz/ai/generator.py`),
 nên hãy giữ bảng thông điệp và mã lỗi luôn đúng với mã nguồn.
 
 Mã nguồn: [`common/protocol.py`](../common/protocol.py). Phiên bản giao thức: `v = 1`.
@@ -56,7 +56,7 @@ Phần thân luôn có dạng:
 | `LEAVE` | `room` | `LEFT {room}` + `PRESENCE leave` |
 | `SEND` | `room`, `text` (≤ 2000 ký tự), `client_ts` (ms) | `ACK {room, msg_id, server_ts}` + `MSG` tới mọi thành viên |
 | `LIST_ROOMS` | | `ROOMS {rooms: [{name, members}]}` |
-| `HISTORY` | `room`, `limit` (≤ 200) | `HISTORY_RESULT {room, messages}` |
+| `HISTORY` | `room`, `limit` (≤ 200) | `HISTORY_RESULT {room, messages}`; bỏ bớt tin cũ nhất để vừa một khung 64 KiB (`JOINED` cũng vậy) |
 | `PING` | | `PONG {server_ts}` |
 
 ### Server → Client (sự kiện, không có `id`)
@@ -73,7 +73,7 @@ Phần thân luôn có dạng:
 
 | code | Tên | Khi nào | Kết nối |
 |------|-----|---------|---------|
-| 400 | BAD_REQUEST | JSON sai, lồng quá sâu, thiếu trường, sai kiểu `data`/`id`, tên phòng sai, loại lệnh lạ | giữ |
+| 400 | BAD_REQUEST | JSON sai, lồng quá sâu, số quá dài, ký tự Unicode hỏng, thiếu trường, sai kiểu `data`/`id`, tên phòng sai, loại lệnh lạ | giữ |
 | 401 | UNAUTHENTICATED | Gửi lệnh khác trước `AUTH` | giữ |
 | 403 | AUTH_FAILED | Sai tên hoặc mật khẩu (không nói rõ sai cái nào) | giữ |
 | 404 | NOT_FOUND | Phòng không tồn tại | giữ |
@@ -93,12 +93,15 @@ Phần thân luôn có dạng:
 | Chờ `AUTH` sau khi kết nối | 10 s | `AUTH_TIMEOUT` |
 | Không hoạt động | 90 s (client nên `PING` mỗi 30 s) | `IDLE_TIMEOUT` |
 | Chờ trả lời một yêu cầu (phía client) | 30 s | |
-| Công cụ fuzz chờ phản ứng mỗi ca | 1,5 s (ca "chậm" chờ `AUTH_TIMEOUT` + 2 s) | |
+| Công cụ fuzz chờ phản ứng mỗi ca | 3 s (ca chờ hết hạn `AUTH`: `AUTH_TIMEOUT` + 3 s) | |
 | AI sinh ca kiểm thử | 60 s, quá hạn thì dùng bộ sinh dự phòng | `AI_TIMEOUT` |
 | Hàng đợi gửi mỗi client | 256 tin, đầy thì ngắt client chậm | |
 
-Thử lại phía client: khi mất kết nối, kết nối lại với backoff 1, 2, 4, 8… tối đa 30 s, đăng nhập lại, `JOIN` lại
-các phòng. `SEND` không tự gửi lại khi chưa có `ACK` để tránh trùng tin.
+Thử lại:
+
+- Client **không** tự kết nối lại: mất kết nối thì mọi yêu cầu đang chờ báo lỗi và người dùng mở lại phiên. Công cụ đo cũng không thử lại, để mỗi lỗi được đếm đúng một lần. Tự kết nối lại là hướng phát triển.
+- `SEND` chưa có `ACK` thì không tự gửi lại, tránh trùng tin.
+- Gọi AI gặp HTTP 429 hoặc 503 thì thử lại đúng một lần bằng `AI_FALLBACK_MODEL`; vẫn lỗi thì dùng bộ ca dự phòng.
 
 ## 6. Kênh UDP đo chất lượng (probe)
 
@@ -120,16 +123,16 @@ Mã nguồn: [`target/udp_probe.py`](../target/udp_probe.py), công cụ đo: [`
 
 ## 7. Cách công cụ phân loại phản ứng khi fuzzing
 
-Mã nguồn: [`loadfuzz/fuzz.py`](../loadfuzz/fuzz.py), danh sách ca: [`loadfuzz/mutators.py`](../loadfuzz/mutators.py).
+Mã nguồn: [`loadfuzz/fuzz.py`](../loadfuzz/fuzz.py) (danh sách ca ở `build_cases()`).
 
 | Phản ứng | Nghĩa | Đánh giá |
 |----------|-------|----------|
-| `error:<mã>` | Máy chủ trả `ERROR` có mã | Đúng nếu mã nằm trong kỳ vọng của ca |
-| `reply:<loại>` | Máy chủ trả thông điệp thường | Đúng nếu khớp loại kỳ vọng |
-| `+closed` | Máy chủ chủ động đóng sau khi trả lời | Bắt buộc với 408, 413, 503 |
-| `dropped` | Đóng kết nối mà **không** trả lời gì | Lỗi mức 3: client không biết vì sao |
-| `hang` | Không trả lời, không đóng trong thời gian chờ | Lỗi mức 3: giữ tài nguyên vô hạn |
-| `crash` | Sau ca, kết nối mới + `PING` không có `PONG` | Lỗi mức 4: sập máy chủ |
+| `ERROR <mã>` | Máy chủ trả `ERROR` có mã | Đúng nếu mã nằm trong kỳ vọng của ca |
+| `trả <loại>` | Máy chủ trả thông điệp thường | Đúng nếu khớp loại kỳ vọng |
+| `+ đóng` | Máy chủ chủ động đóng sau khi trả lời | Bắt buộc với 408, 413, 503 |
+| `đóng` | Đóng kết nối mà **không** trả lời gì | Lỗi mức 3: client không biết vì sao |
+| `không báo lỗi/treo` | Không trả lời, không đóng trong thời gian chờ | Lỗi mức 3: giữ tài nguyên vô hạn |
+| `máy chủ không phản hồi` | Sau ca, kết nối mới + `PING` không có `PONG` | Lỗi mức 4: sập máy chủ |
 
 Sau **mỗi** ca công cụ mở kết nối mới gửi `PING` để biết ca nào làm hỏng máy chủ.
 
@@ -166,9 +169,8 @@ Mã nguồn: [`dashboard/app.py`](../dashboard/app.py). Chạy trên HTTPS/WSS c
 |-------------|-----------|---------|
 | POST | `/api/login` | `{username, password}` → `{token}` (dùng tài khoản mô phỏng) |
 | GET | `/api/health` | Máy chủ mẫu còn sống không, AI ở chế độ `llm` hay `fallback-only` |
-| POST | `/api/runs` | `{kind: load\|ramp\|udp\|fuzz, clients, rooms, messages, interval, steps, packets, use_ai, ai_cases}` → 202 `{id}`; 409 nếu đang có đợt khác chạy |
+| POST | `/api/runs` | `{kind: load\|ramp\|udp\|fuzz, clients, rooms, messages, interval, steps, packets, use_ai}` → 202 `{id}`; 409 nếu đang có đợt khác chạy |
 | GET | `/api/runs`, `/api/runs/{id}` | Danh sách, chi tiết (sự kiện, kết quả) |
-| POST | `/api/cases/generate` | `{n}` → ca AI đề xuất (xem trước, chưa chạy) |
 | WS | `/ws/runs/{id}` | Khung đầu client gửi `{"token": "..."}` (không để token trên URL); máy chủ đẩy sự kiện `progress`, `sample` (load/udp, mỗi 0,5 s), `step` (ramp), `case` (fuzz), kết thúc bằng `{"type":"done"}`. Token sai: đóng mã 4401; không có đợt: 4404 |
 | POST | `/api/runs/{id}/cancel` | Hủy đợt đang chạy (chỉ người tạo): 403 người khác, 409 đã kết thúc. Mỗi đợt tối đa 5 phút; trạng thái `done`, `error`, `cancelled`, `timeout` |
 | GET | `/` | Giao diện web (đăng nhập, tạo đợt, biểu đồ trực tiếp) |

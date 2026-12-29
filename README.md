@@ -31,7 +31,7 @@ flowchart LR
     CLI["python -m loadfuzz"] --> TOOLS
     subgraph Tool["Bộ công cụ B16"]
         DASH["Dashboard FastAPI<br/>REST + WebSocket<br/>dashboard/app.py"] --> TOOLS
-        TOOLS["loadfuzz/<br/>load.py · udp_load.py<br/>mutators.py · fuzz.py"]
+        TOOLS["loadfuzz/<br/>load.py · udp_load.py<br/>udp_fuzz.py · fuzz.py"]
         DASH --> AIGEN["AI sinh ca kiểm thử<br/>+ chống prompt injection<br/>loadfuzz/ai/"]
         AIGEN --> TOOLS
     end
@@ -128,7 +128,7 @@ python main.py target --mode v0
 
 # Terminal 2: fuzzing bằng dòng lệnh -> thấy danh sách lỗi (hang, dropped, wrong_reply)
 python -m loadfuzz fuzz
-python -m loadfuzz fuzz --ai          # thêm ca do AI sinh từ docs/PROTOCOL.md
+python -m loadfuzz gen                # chạy ca do AI sinh từ docs/PROTOCOL.md
 
 # Dừng terminal 1, chạy bản đã sửa rồi fuzz lại -> 0 lỗi
 python main.py target
@@ -182,7 +182,6 @@ LTM--Group-8/
 ├── requirements.txt     # Thư viện chạy
 ├── requirements-dev.txt # Thư viện chạy + kiểm thử
 ├── CONTRIBUTING.md      # Quy tắc nhóm: nhánh, commit, PR, review
-├── HUONG_DAN_COMMIT.md  # Thứ tự commit bộ khung tuần 1 (mỗi người phần của mình)
 └── development.md       # Ghi chú khi phát triển
 ```
 
@@ -194,7 +193,7 @@ Không có trong repo (sinh ra khi chạy, đã nằm trong `.gitignore`): `.env
 |---|---------------|-------|
 | 1 | Socket, giao thức tự thiết kế, định khung, nhiều client | `common/protocol.py`, `target/tcp_server.py`, `target/udp_probe.py`, `loadfuzz/load.py` |
 | 2 | Dịch vụ hiện đại | `dashboard/app.py` (REST + WebSocket) |
-| 3 | AI có ích, app vẫn chạy khi AI lỗi | `loadfuzz/ai/casegen.py` (bộ sinh dự phòng `spec_fallback_cases`) |
+| 3 | AI có ích, app vẫn chạy khi AI lỗi | `loadfuzz/ai/generator.py` (bộ ca dự phòng `FALLBACK_CASES`) |
 | 4 | TLS, đăng nhập, khóa trong biến môi trường, chống prompt injection | `common/tls.py`, `target/auth.py`, `.env.example`, `loadfuzz/ai/guard.py` |
 | 5 | Kiểm thử tự động, ảnh Wireshark, ≥ 50 client | `tests/`, CI, `loadfuzz/load.py`, `loadfuzz/udp_load.py`, PROTOCOL mục 10 |
 | 6 | Chỉ dữ liệu mô phỏng, chạy trong mạng lab | `scripts/seed_users.py`; dashboard không nhận địa chỉ đích từ người dùng |
@@ -205,13 +204,13 @@ Tài liệu: [SPEC](docs/SPEC.md) · [PROTOCOL](docs/PROTOCOL.md) · [TASKS](doc
 
 | Họ tên | MSSV | GitHub | Vai trò | Phần phụ trách chính |
 |--------|------|--------|---------|----------------------|
-| Đào Lê Thông (nhóm trưởng) | | youngtlee123 | | |
-| Nguyễn Hoàng Phú | | | | |
-| Huỳnh Quốc Thành | | | | |
-| Phùng Minh Thuận | | | | |
+| Đào Lê Thông (nhóm trưởng) | | youngtlee123 | R1 | Giao thức, máy chủ mẫu, fuzz UDP |
+| Nguyễn Hoàng Phú | | phu031 | R2 | Sinh tải, dashboard |
+| Huỳnh Quốc Thành | | thanhhq8194-spec | R4 | Fuzz TCP, client, bảng ca kiểm thử |
+| Phùng Minh Thuận | | thuanpm5622 | R3 | AI sinh ca, đăng nhập, TLS |
 
 Vai trò: **R1** giao thức và máy chủ mẫu (`common/`, `target/`) · **R2** sinh tải và dashboard (`client/`, `loadfuzz/load.py`, `loadfuzz/udp_load.py`, `dashboard/`) ·
-**R3** AI và bảo mật (`loadfuzz/ai/`, `target/auth.py`, TLS) · **R4** fuzzing, đo kiểm, báo cáo (`loadfuzz/mutators.py`, `loadfuzz/fuzz.py`, `tests/`, `docs/`).
+**R3** AI và bảo mật (`loadfuzz/ai/`, `target/auth.py`, TLS) · **R4** fuzzing, đo kiểm, báo cáo (`loadfuzz/fuzz.py`, `loadfuzz/udp_fuzz.py`, `tests/`, `docs/`).
 
 Mỗi thành viên đều phải có commit trên GitHub. Mã nguồn có sự hỗ trợ của trợ lý AI; nhóm đặc tả, kiểm chứng
 và giải thích được toàn bộ mã (xem mục 8 báo cáo và nhật ký AI).
@@ -221,7 +220,7 @@ và giải thích được toàn bộ mã (xem mục 8 báo cáo và nhật ký 
 | Mục | Giá trị |
 |-----|---------|
 | Nhóm | 8 |
-| Kho GitHub | _(dán link repo)_ |
+| Kho GitHub | https://github.com/youngtlee123/LTM--Group-8 |
 | Thư mục Google Drive | _(dán link, để chế độ "Bất kỳ ai có đường liên kết – Người xem")_ |
 | Mã commit cuối | _(điền kết quả `git rev-parse HEAD` lúc đóng gói)_ |
 | Hạn nộp | 23h59 ngày 15/02/2027 |

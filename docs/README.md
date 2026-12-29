@@ -16,7 +16,7 @@
 | 3. Kiến trúc hệ thống | Sơ đồ thành phần, sơ đồ tuần tự, lý do chọn TCP/UDP và REST/WebSocket | README, PROTOCOL mục 8, SPEC mục 6 |
 | 4. Thiết kế giao thức | Định khung, loại thông điệp, mã lỗi, timeout, thử lại; ảnh Wireshark | PROTOCOL mục 2–7, 10 |
 | 5. Tích hợp AI | Mô hình, cách gọi, xử lý khi AI lỗi/chậm, chi phí token | `loadfuzz/ai/`, `python -m loadfuzz gen` |
-| 6. Bảo mật | TLS, xác thực, nơi lưu khóa, ca prompt injection và kết quả | `target/auth.py`, `loadfuzz/ai/guard.py`, `tests/test_casegen.py` |
+| 6. Bảo mật | TLS, xác thực, nơi lưu khóa, ca prompt injection và kết quả | `target/auth.py`, `loadfuzz/ai/guard.py`, `tests/test_ai_prompt_injection.py` |
 | 7. Kiểm thử và đo kiểm | Bảng ca kiểm thử, số liệu ≥ 50 client, **số kết nối tối đa, độ trễ theo tải, danh sách lỗi và cách sửa** | `tests/`, `results/`, SPEC mục 4 |
 | 8. Sử dụng AI có kiểm chứng | Nhật ký AI, lỗi trong mã do AI sinh mà nhóm phát hiện và cách sửa | `AI_LOG_B16_Nhom8.xlsx` |
 | 9. Kết luận | Mức đạt so với tiêu chí mục 2, hạn chế, hướng phát triển | SPEC mục 2, 5 |

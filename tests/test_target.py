@@ -93,6 +93,61 @@ def test_bad_json_keeps_connection_but_oversized_frame_closes(certs, users):
     asyncio.run(go())
 
 
+async def _send_body(c, body: bytes) -> None:
+    c._writer.write(len(body).to_bytes(4, "big") + body)
+
+
+def test_lone_surrogate_does_not_break_room(certs, users):
+    """L10: tin có nửa ký tự Unicode từng làm ngắt mọi người trong phòng."""
+
+    async def go():
+        async with running_server(certs, users) as (_, port):
+            a, b = await connect(port, certs, "alice"), await connect(port, certs, "bob")
+            await a.join("dev")
+            await b.join("dev")
+            await _send_body(a, b'{"v":1,"type":"SEND","data":{"room":"dev","text":"\\ud800"}}')
+            assert (await next_event(a, T.ERROR))["code"] == ErrorCode.BAD_REQUEST
+            await a.send("dev", "\U0001f600 vẫn gửi được")
+            assert (await next_event(b, T.MSG))["text"] == "\U0001f600 vẫn gửi được"
+            assert len(await b.history("dev")) == 1
+            for x in (a, b):
+                await x.close()
+
+    asyncio.run(go())
+
+
+def test_long_history_fits_in_one_frame(certs, users):
+    """L11: 20 tin dài có dấu vượt 64 KiB, người mới từng không JOIN được."""
+
+    async def go():
+        async with running_server(certs, users) as (_, port):
+            a, b = await connect(port, certs, "alice"), await connect(port, certs, "bob")
+            await a.join("dev")
+            for i in range(20):
+                await a.send("dev", f"{i:02d}" + "ế" * 1998)
+            history = (await b.join("dev"))["history"]
+            assert 0 < len(history) < 20
+            assert history[-1]["text"].startswith("19")  # giữ tin mới nhất, bỏ tin cũ
+            for x in (a, b):
+                await x.close()
+
+    asyncio.run(go())
+
+
+def test_very_long_integer_gets_error_and_keeps_connection(certs, users):
+    """L12: json.loads ném ValueError (không phải JSONDecodeError) khi số có hơn 4300 chữ số."""
+
+    async def go():
+        async with running_server(certs, users) as (_, port):
+            c = await connect(port, certs, "alice")
+            await _send_body(c, b'{"v":1,"type":"PING","data":{"n":' + b"1" * 5000 + b"}}")
+            assert (await next_event(c, T.ERROR))["code"] == ErrorCode.BAD_REQUEST
+            assert "server_ts" in await c.ping()
+            await c.close()
+
+    asyncio.run(go())
+
+
 def test_auth_timeout_v1_but_not_v0(certs, users):
     async def go():
         async with running_server(certs, users, auth_timeout=0.3) as (_, port):

@@ -15,7 +15,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
-from common.protocol import T, ErrorCode, ProtocolError, error, make, now_ms, require_str
+from common.protocol import T, ErrorCode, ProtocolError, dumps, error, make, now_ms, require_str
 from target.auth import AuthService
 from target.config import Config
 
@@ -157,7 +157,17 @@ class ChatService:
 
     def history(self, room: Room, limit: Any = 50) -> list[dict]:
         limit = limit if isinstance(limit, int) and 0 < limit <= 200 else 50
-        return list(room.history)[-limit:]
+        items = list(room.history)[-limit:]
+        if not self.cfg.strict:
+            return items
+        # Trả lời phải vừa một khung: bỏ bớt tin cũ nhất khi vượt max_frame.
+        left, kept = self.cfg.max_frame - 8192, []
+        for item in reversed(items):
+            left -= len(dumps(item)) + 1
+            if left < 0:
+                break
+            kept.append(item)
+        return kept[::-1]
 
     # ---------- xử lý lệnh ----------
     async def handle(self, session: Session, msg: dict) -> None:

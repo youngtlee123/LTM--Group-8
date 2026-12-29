@@ -5,11 +5,11 @@ File này ghi các quy ước khi sửa code.
 
 ## Thêm một ca fuzzing
 
-1. Thêm một `FuzzCase(...)` vào `builtin_cases()` trong `loadfuzz/mutators.py`: tên duy nhất, mô tả, nhóm,
-   các đoạn byte (`frame_json`, `frame_bytes` hoặc byte tự ghép), kỳ vọng (`expect_codes`, `expect_types`, `expect_close`).
+1. Thêm một `Case(...)` vào `build_cases()` trong `loadfuzz/fuzz.py`: tên duy nhất, nhóm, các khung gửi đi
+   (`msg`, `frame`, `header` hoặc byte tự ghép), kỳ vọng (`expect`), `close`, `login`. Tăng số ca trong `tests/test_fuzz.py`.
 2. Chạy `pytest tests/test_fuzz.py -q`: bản v1 phải qua ca mới. Nếu không qua mà kỳ vọng đúng, đó là **lỗi thật**:
    ghi vào SPEC mục 4 và sửa trong `target/` bằng một PR `fix/...`.
-3. Nếu ca mới nhắm lỗi cài sẵn ở v0, thêm kiểm tra vào `test_buggy_server_v0_bugs_are_found`.
+3. Nếu ca mới nhắm lỗi cài sẵn ở v0, thêm tên ca vào `EXPECTED_V0` trong `tests/test_fuzz.py`.
 
 ## Thêm một loại thông điệp vào máy chủ mẫu
 
@@ -28,6 +28,6 @@ hoặc trong GitHub Secrets nếu CI cần.
 
 - Log chi tiết: `python main.py --log-level DEBUG target`.
 - Chạy một test: `pytest tests/test_fuzz.py -k v0 -q`.
-- Xem ca AI đề xuất mà chưa chạy: `python -m loadfuzz gen --n 10`.
+- Sinh ca bằng AI rồi chạy luôn: `python -m loadfuzz gen`.
 - Demo hai máy: `python scripts/gen_cert.py --ip <IP máy chủ>`, đặt `TARGET_HOST=0.0.0.0` trên máy chạy máy chủ mẫu,
   máy sinh tải dùng `--host <IP> --server-name <IP>` và chép `certs/server.crt` sang. Chỉ làm trong mạng lab của nhóm.
