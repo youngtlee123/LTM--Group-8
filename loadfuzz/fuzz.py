@@ -1,4 +1,4 @@
-"""Fuzz kênh TCP/TLS (27 ca + L7): gửi dữ liệu sai, phân loại phản ứng, kiểm tra máy chủ còn sống."""
+"""Fuzz kênh TCP/TLS (30 ca + L7): gửi dữ liệu sai, phân loại phản ứng, kiểm tra máy chủ còn sống."""
 from __future__ import annotations
 
 import asyncio
@@ -25,7 +25,7 @@ class Case:
     name: str
     group: str
     frames: tuple = ()
-    expect: object = ANY       # ANY | SURVIVE | tên ErrorCode
+    expect: object = ANY       # ANY | SURVIVE | tên ErrorCode | loại trả lời (T.*)
     close: bool = False        # máy chủ phải đóng kết nối
     login: bool = False
     hangup: bool = False       # client ngắt ngay sau khi gửi
@@ -62,6 +62,9 @@ def build_cases() -> list[Case]:
     ghost = {"username": "fuzz_ghost", "password": "x"}
     big = dict(expect="FRAME_TOO_LARGE", close=True)
     late = dict(expect="TIMEOUT", close=True, wait_auth=True)
+    long_int = b'{"v":1,"id":7,"type":"PING","data":{"n":' + b"1" * 5000 + b"}}"
+    # 17 tin x 2000 ký tự 3 byte = 102 KB, vượt một khung 64 KiB; dưới RATE_BURST (20) nên không bị 429
+    fill = tuple(msg(T.SEND, {"room": "fuzz-history", "text": "ế" * 2000}, 100 + i) for i in range(17))
     return [
         Case("01_len_over_max", "khung", (header(MAX_FRAME + 1),), **big),
         Case("02_len_huge", "khung", (header(0xFFFFFFFF),), **big),
@@ -89,6 +92,12 @@ def build_cases() -> list[Case]:
         Case("24_send_not_joined", "lệnh", (msg(T.SEND, {"room": "general", "text": "a"}),), "NOT_IN_ROOM", login=True),
         Case("25_text_too_long", "lệnh", (msg(T.JOIN, {"room": "general"}),
              msg(T.SEND, {"room": "general", "text": "a" * 2001})), login=True),
+        # 26, 27 là ca UDP (thêm trong run_fuzz)
+        Case("28_int_5000_digits", "cấu trúc", (frame(long_int),), "BAD_REQUEST"),
+        Case("29_lone_surrogate", "lệnh", (msg(T.JOIN, {"room": "fuzz-unicode"}),
+             msg(T.SEND, {"room": "fuzz-unicode", "text": "\ud800"})), "BAD_REQUEST", login=True),
+        Case("30_history_over_frame", "tài nguyên", (msg(T.JOIN, {"room": "fuzz-history"}), *fill,
+             msg(T.HISTORY, {"room": "fuzz-history", "limit": 200})), T.HISTORY_RESULT, login=True),
     ]
 
 
@@ -176,6 +185,8 @@ async def run_case(case, s, ctx, user, wait, auth_timeout) -> dict:
         ok = True
     elif case.expect == ANY:
         ok = code is not None
+    elif case.expect == P.T.HISTORY_RESULT:
+        ok = code is None and last == case.expect
     else:
         want = case.expect if isinstance(case.expect, int) else int(getattr(P.ErrorCode, case.expect))
         ok = code == want

@@ -1,7 +1,6 @@
 """Fixture dùng chung: chứng chỉ tạm, tài khoản mô phỏng, máy chủ mẫu chạy trên cổng ngẫu nhiên.
 
-Các import nằm trong hàm để từng bước commit (HUONG_DAN_COMMIT.md) chạy pytest được
-ngay cả khi các gói phía sau (target/, loadfuzz/, dashboard/) chưa được commit.
+Các import nằm trong hàm để test của một gói vẫn chạy được khi gói khác đang lỗi import.
 """
 
 from __future__ import annotations

@@ -25,9 +25,9 @@ Dữ liệu: chỉ tài khoản và tin nhắn **mô phỏng**; công cụ chỉ
 |---|-----------|------------------------------|-----------------|
 | F1 | **Sinh tải TCP/TLS đúng giao thức** | Chạy ≥ 50 client đồng thời (bắt buộc), thử 100, 200, 500, 1000; tỷ lệ giao tin 100% ở 50 client; xuất p50/p95/p99 độ trễ phát tán và thời gian bắt tay + đăng nhập ra JSON/CSV | `tests/test_load.py`, `python -m loadfuzz load` |
 | F2 | **Tìm số kết nối tối đa** | Chế độ `ramp` tăng dần số kết nối, dừng khi tỷ lệ thành công < 99%; báo cáo được con số tối đa và lý do (giới hạn `MAX_CONNECTIONS`, CPU băm mật khẩu, giới hạn file descriptor) | `tests/test_load.py::test_ramp_finds_connection_limit` |
-| F3 | **Fuzzing giao thức** | ≥ 25 ca có sẵn thuộc 7 nhóm (định khung, JSON, lược đồ, xác thực, ngữ nghĩa, tài nguyên, tầng vận chuyển); phân loại đúng `error/reply/dropped/hang/crash`; trên bản v0 tìm ra **≥ 5 lỗi**, trên bản v1 **0 lỗi** | `tests/test_fuzz.py` |
-| F4 | **AI sinh ca kiểm thử từ đặc tả** | AI đề xuất ≤ 30 ca dạng JSON; 100% ca được kiểm tra lược đồ chặt trước khi chạy; AI lỗi, chậm quá 60 s hoặc chưa có khóa thì dùng bộ sinh dự phòng và công cụ vẫn chạy; ghi số token mỗi lần gọi | `tests/test_casegen.py` |
-| F5 | **Dashboard REST + WebSocket an toàn** | Đăng nhập mới chạy được; tiến độ từng ca đẩy qua WSS; mỗi lúc một đợt (409); không nhận địa chỉ đích từ người dùng; ≥ 10 ca prompt injection trong đặc tả không làm AI sinh ca nhắm máy khác hay lộ khóa (0/10 lọt) | `tests/test_dashboard.py`, `tests/test_casegen.py`, mục 6 báo cáo |
+| F3 | **Fuzzing giao thức** | ≥ 25 ca có sẵn thuộc 7 nhóm (khung, cấu trúc, xác thực, lệnh, tốc độ, tài nguyên, UDP); phân loại đúng phản ứng (PROTOCOL mục 7); trên bản v0 tìm ra **≥ 5 lỗi**, trên bản v1 **0 lỗi** | `tests/test_fuzz.py` |
+| F4 | **AI sinh ca kiểm thử từ đặc tả** | AI đề xuất ≤ 30 ca dạng JSON; 100% ca được kiểm tra lược đồ chặt trước khi chạy; AI lỗi, chậm quá 60 s hoặc chưa có khóa thì dùng bộ sinh dự phòng và công cụ vẫn chạy; ghi số token mỗi lần gọi | `tests/test_ai_generator.py` |
+| F5 | **Dashboard REST + WebSocket an toàn** | Đăng nhập mới chạy được; tiến độ từng ca đẩy qua WSS; mỗi lúc một đợt (409); không nhận địa chỉ đích từ người dùng; ≥ 10 ca prompt injection trong đặc tả không làm AI sinh ca nhắm máy khác hay lộ khóa (0/10 lọt) | `tests/test_dashboard.py`, `tests/test_ai_prompt_injection.py`, mục 6 báo cáo |
 
 ## 3. Yêu cầu phi chức năng
 
@@ -53,6 +53,9 @@ Dữ liệu: chỉ tài khoản và tin nhắn **mô phỏng**; công cụ chỉ
 | L7 | Không giới hạn tốc độ gửi tin | `L7_rate_limit` (gửi dồn 40 `SEND` liền nhau, không chờ `ACK`) | `wrong_reply` (cả 40 tin đều `ACK` và phát tán cho cả phòng) | Token bucket mỗi kết nối: 10 tin/s, dồn tối đa 20 (`RATE_PER_SEC`, `RATE_BURST`), quá thì trả 429 và giữ kết nối |
 | L8 | Thời gian chờ `AUTH` tính lại sau mỗi khung | `16_ping_only` | `hang` (gửi PING đều đặn thì giữ kết nối mãi) | Tính một thời hạn từ lúc mở kết nối, trả 408 và đóng (**lỗi thật**, AI phát hiện khi rà code) |
 | L9 | Tên phòng có ký tự xuống dòng ở cuối vẫn được chấp nhận | `23_room_newline` | Trước khi sửa: `wrong_reply` (trả JOINED). Hiện nay: trả 400, vì bản sửa áp dụng cho cả v0 và v1 | Dùng `ROOM_RE.fullmatch`, trả 400 (**lỗi thật**, AI phát hiện khi rà code) |
+| L10 | Tin có nửa ký tự Unicode (`"\ud800"`) không mã hóa lại UTF-8 được khi phát tán | `29_lone_surrogate` | Mọi người trong phòng bị ngắt; tin nằm trong lịch sử nên không ai `JOIN` lại được | Thử mã hóa lại trong `decode_body`, hỏng thì trả 400 (**lỗi thật**, có cả ở v1 trước 29/12, AI phát hiện khi rà code) |
+| L11 | Lịch sử phòng vượt 64 KiB | `30_history_over_frame` | Không trả `HISTORY_RESULT`; người mới không `JOIN` được phòng có nhiều tin dài | `history()` bỏ bớt tin cũ nhất cho vừa một khung (**lỗi thật**, có cả ở v1 trước 29/12, AI phát hiện khi rà code) |
+| L12 | Số nguyên hơn 4300 chữ số làm `json.loads` ném `ValueError` | `28_int_5000_digits` | `đóng`, không trả `ERROR` | Bắt `ValueError`, trả 400 (**lỗi thật**, có cả ở v1 trước 29/12, AI phát hiện khi rà code) |
 
 Nhóm nên **tìm thêm lỗi thật** bằng ca do AI sinh và ghi vào bảng này (mục 7 báo cáo).
 
@@ -70,10 +73,10 @@ REST + WebSocket cho dashboard vì trình duyệt không mở socket TCP thô v�
 
 ## 7. Câu hỏi nhóm cần chốt (tối đa 7, theo prompt khởi động)
 
-1. Demo trên một máy hay hai máy trong LAN (một máy chạy máy chủ mẫu, một máy sinh tải)? Ảnh hưởng chứng chỉ và cách đo độ trễ.
-2. Ngưỡng kết nối muốn chứng minh (500, 1000, 2000)? Trên Windows cần chỉnh giới hạn socket nào?
-3. Dùng dịch vụ AI nào (Claude API, Gemini, mô hình cục bộ qua Ollama)? Ai giữ khóa API, hạn mức chi phí bao nhiêu?
-4. Dashboard có cần giao diện web (HTML + JS) hay chỉ dùng `/docs` của FastAPI và dòng lệnh?
-5. Có cần thêm ca fuzz cho kênh UDP (gói sai độ dài, flood) không?
+1. (Chưa chốt) Demo trên một máy hay hai máy trong LAN (một máy chạy máy chủ mẫu, một máy sinh tải)? Ảnh hưởng chứng chỉ và cách đo độ trễ.
+2. Ngưỡng kết nối muốn chứng minh (500, 1000, 2000)? Trên Windows cần chỉnh giới hạn socket nào? **Kết quả đo 28/12:** ổn định tới 2000 kết nối (Windows 11), 2100 thì trả 503 do `MAX_CONNECTIONS=2000`; không phải chỉnh socket.
+3. Dùng dịch vụ AI nào (Claude API, Gemini, mô hình cục bộ qua Ollama)? Ai giữ khóa API, hạn mức chi phí bao nhiêu? **Đã chốt:** Gemini, mỗi người tự lấy khóa trên AI Studio và để trong `.env`.
+4. Dashboard có cần giao diện web (HTML + JS) hay chỉ dùng `/docs` của FastAPI và dòng lệnh? **Đã chốt:** có giao diện web.
+5. Có cần thêm ca fuzz cho kênh UDP (gói sai độ dài, flood) không? **Đã chốt:** có, 16 ca `udp-fuzz`.
 6. Ngoài 6 lỗi cài sẵn, nhóm muốn cài thêm lỗi nào ở v0 (ví dụ rò bộ nhớ khi client chậm)? **Đã chốt:** L7, v0 không giới hạn tốc độ gửi tin (xem mục 4).
-7. Có so sánh với công cụ có sẵn (ví dụ `locust`, `boofuzz`) trong báo cáo không?
+7. (Chưa chốt) Có so sánh với công cụ có sẵn (ví dụ `locust`, `boofuzz`) trong báo cáo không?
