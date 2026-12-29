@@ -88,33 +88,35 @@ async def run_udp(settings: Settings, clients: int = 50, packets: int = 200, int
     all_stats: list[ClientStats] = []
     transports = []
     live_rtts: list[float] = []
-    for cid in range(1, clients + 1):
-        st = ClientStats(live_rtts)
-        transport, _ = await loop.create_datagram_endpoint(
-            lambda cid=cid, st=st: _Proto(cid, st), remote_addr=(settings.host, settings.udp_port)
-        )
-        all_stats.append(st)
-        transports.append(transport)
-
-    async def sender(cid: int, st: ClientStats, tr) -> None:  # noqa: ANN001
-        next_t = time.perf_counter()
-        for seq in range(packets):
-            tr.sendto(pack(cid, seq, now_us()))
-            st.sent += 1
-            next_t += interval
-            delay = next_t - time.perf_counter()
-            await asyncio.sleep(delay if delay > 0 else 0)  # nhường event loop kể cả khi interval = 0
-
     sampler = Sampler(on_sample, lambda: {"sent": sum(s.sent for s in all_stats),
                                           "received": sum(len(s.seen) for s in all_stats)}, live_rtts)
-    sampler.start()
-    t0 = time.perf_counter()
-    await asyncio.gather(*(sender(i + 1, st, tr) for i, (st, tr) in enumerate(zip(all_stats, transports))))
-    send_s = time.perf_counter() - t0
-    await asyncio.sleep(grace)
-    await sampler.stop()
-    for tr in transports:
-        tr.close()
+    try:
+        for cid in range(1, clients + 1):
+            st = ClientStats(live_rtts)
+            transport, _ = await loop.create_datagram_endpoint(
+                lambda cid=cid, st=st: _Proto(cid, st), remote_addr=(settings.host, settings.udp_port)
+            )
+            all_stats.append(st)
+            transports.append(transport)
+
+        async def sender(cid: int, st: ClientStats, tr) -> None:  # noqa: ANN001
+            next_t = time.perf_counter()
+            for seq in range(packets):
+                tr.sendto(pack(cid, seq, now_us()))
+                st.sent += 1
+                next_t += interval
+                delay = next_t - time.perf_counter()
+                await asyncio.sleep(delay if delay > 0 else 0)  # nhường event loop kể cả khi interval = 0
+
+        sampler.start()
+        t0 = time.perf_counter()
+        await asyncio.gather(*(sender(i + 1, st, tr) for i, (st, tr) in enumerate(zip(all_stats, transports))))
+        send_s = time.perf_counter() - t0
+        await asyncio.sleep(grace)
+    finally:
+        await sampler.stop()
+        for tr in transports:
+            tr.close()
 
     sent = sum(s.sent for s in all_stats)
     received = sum(len(s.seen) for s in all_stats)

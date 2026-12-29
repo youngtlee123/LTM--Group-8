@@ -34,3 +34,5 @@ canvas { width: 100%; display: block; }
 .scroll { overflow-x: auto; }
 table { border-collapse: collapse; }
 th, td { text-align: left; padding: .3rem 1rem .3rem 0; border-bottom: 1px solid var(--line); }
+.check input { display: inline; width: auto; margin-right: .4rem; }
+tr.fail td { color: var(--bad); }

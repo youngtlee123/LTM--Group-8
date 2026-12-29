@@ -97,6 +97,7 @@ async def run_load(settings: Settings, clients: int = 50, rooms: int = 5, messag
 
     async def setup(c: _Client) -> bool:
         s = Session(make_handler(c))
+        opened.append(s)
         try:
             async with sem:
                 await s.open(settings.host, settings.tcp_port, ctx, settings.server_name)
@@ -133,29 +134,32 @@ async def run_load(settings: Settings, clients: int = 50, rooms: int = 5, messag
             if wait > 0:
                 await asyncio.sleep(wait)
 
-    t_all = time.perf_counter()
-    ok = await asyncio.gather(*(setup(c) for c in members))
-    setup_s = time.perf_counter() - t_all
-    live = [c for c, good in zip(members, ok) if good]
-    if progress:
-        progress(f"đã vào phòng: {len(live)}/{clients} client ({setup_s:.1f}s)")
-
+    opened: list[Session] = []
+    live: list[_Client] = []
     sampler = Sampler(on_sample, lambda: {"acked": sum(c.acked for c in live),
                                           "delivered": sum(c.received_others for c in live)}, broadcast_ms)
-    sampler.start()
-    t_send = time.perf_counter()
-    await asyncio.gather(*(send_loop(c) for c in live))
-    send_s = time.perf_counter() - t_send
+    try:
+        t_all = time.perf_counter()
+        ok = await asyncio.gather(*(setup(c) for c in members))
+        setup_s = time.perf_counter() - t_all
+        live.extend(c for c, good in zip(members, ok) if good)
+        if progress:
+            progress(f"đã vào phòng: {len(live)}/{clients} client ({setup_s:.1f}s)")
 
-    # Chờ phần phát tán còn lại về tới nơi (tối đa `drain` giây)
-    expected = sum(c.acked * (room_size[c.room] - 1) for c in live)
-    deadline = time.perf_counter() + drain
-    while time.perf_counter() < deadline and sum(c.received_others for c in live) < expected:
-        await asyncio.sleep(0.05)
-    delivered = sum(c.received_others for c in live)
-    await sampler.stop()
+        sampler.start()
+        t_send = time.perf_counter()
+        await asyncio.gather(*(send_loop(c) for c in live))
+        send_s = time.perf_counter() - t_send
 
-    await asyncio.gather(*(c.session.close() for c in live if c.session))
+        # Chờ phần phát tán còn lại về tới nơi (tối đa `drain` giây)
+        expected = sum(c.acked * (room_size[c.room] - 1) for c in live)
+        deadline = time.perf_counter() + drain
+        while time.perf_counter() < deadline and sum(c.received_others for c in live) < expected:
+            await asyncio.sleep(0.05)
+        delivered = sum(c.received_others for c in live)
+    finally:
+        await sampler.stop()
+        await asyncio.gather(*(s.close() for s in opened))
 
     acked = sum(c.acked for c in live)
     sent = sum(c.sent for c in live)
@@ -208,9 +212,11 @@ async def _open_many(settings: Settings, ctx, n: int, users: int, concurrency: i
     errors: Counter = Counter()
     connect_ms: list[float] = []
     alive: list[Session] = []
+    opened: list[Session] = []
 
     async def one(i: int) -> None:
         s = Session()
+        opened.append(s)
         try:
             async with sem:
                 await s.open(settings.host, settings.tcp_port, ctx, settings.server_name, timeout)
@@ -224,7 +230,11 @@ async def _open_many(settings: Settings, ctx, n: int, users: int, concurrency: i
             errors[error_key(exc)] += 1
             await s.close()
 
-    await asyncio.gather(*(one(i) for i in range(n)))
+    try:
+        await asyncio.gather(*(one(i) for i in range(n)))
+    except asyncio.CancelledError:
+        await asyncio.gather(*(s.close() for s in opened))
+        raise
     return alive, connect_ms, errors
 
 
@@ -250,7 +260,11 @@ async def run_ramp(settings: Settings, steps: list[int], users: int = DEFAULT_US
             t0 = time.perf_counter()
             alive, connect_ms, errors = await _open_many(settings, ctx, n, users, concurrency, timeout)
             elapsed = time.perf_counter() - t0
-            await asyncio.sleep(hold)
+            try:
+                await asyncio.sleep(hold)
+            except asyncio.CancelledError:
+                await asyncio.gather(*(s.close() for s in alive))
+                raise
         still = sum(1 for s in alive if not s.closed)  # kết nối bị máy chủ ngắt trong lúc giữ
         rate = still / n if n else 0.0
         step = {

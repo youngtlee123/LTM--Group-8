@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 
 from common import protocol as P
 from common.protocol import ErrorCode, ProtocolError
-from dashboard.runs import Busy, Run, RunManager, RunRequest
+from dashboard.runs import RUN_TIMEOUT, Busy, Run, RunManager, RunRequest
 from loadfuzz.load import DEFAULT_USERS
 from loadfuzz.session import Session, make_ssl_context
 from loadfuzz.settings import Settings
@@ -51,8 +51,9 @@ async def target_alive(settings: Settings, timeout: float = 3.0) -> bool:
 
 
 def build_app(settings: Settings, auth: AuthService, max_clients: int = 1000,
-              users: int = DEFAULT_USERS, out_dir: str | Path | None = "results") -> FastAPI:
-    manager = RunManager(settings, users, out_dir)
+              users: int = DEFAULT_USERS, out_dir: str | Path | None = "results",
+              run_timeout: float = RUN_TIMEOUT) -> FastAPI:
+    manager = RunManager(settings, users, out_dir, run_timeout)
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -101,7 +102,7 @@ def build_app(settings: Settings, auth: AuthService, max_clients: int = 1000,
             body.check_limit(max_clients)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
-        if body.kind != "udp" and not settings.password:
+        if body.kind != "udp" and not settings.password:  # load, ramp, fuzz đều đăng nhập
             raise HTTPException(503, "máy chạy dashboard thiếu DEMO_PASSWORD trong .env")
         try:
             run = manager.start(body, user)
@@ -116,6 +117,16 @@ def build_app(settings: Settings, auth: AuthService, max_clients: int = 1000,
     @app.get("/api/runs/{run_id}")
     async def get_run(run_id: str, _user: str = Depends(current_user)) -> dict:
         return find_run(run_id).detail()
+
+    @app.post("/api/runs/{run_id}/cancel")
+    async def cancel_run(run_id: str, user: str = Depends(current_user)) -> dict:
+        run = find_run(run_id)
+        if run.owner != user:
+            raise HTTPException(403, "chỉ người tạo đợt mới được hủy")
+        if run.status != "running":
+            raise HTTPException(409, "đợt này đã kết thúc")
+        await manager.cancel(run)
+        return {"id": run.id, "status": run.status}
 
     @app.websocket("/ws/runs/{run_id}")
     async def watch_run(ws: WebSocket, run_id: str) -> None:
