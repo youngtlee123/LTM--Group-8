@@ -1,4 +1,4 @@
-"""Fuzz kênh TCP/TLS (30 ca + L7): gửi dữ liệu sai, phân loại phản ứng, kiểm tra máy chủ còn sống."""
+"""Fuzz kênh TCP/TLS (31 ca + L7): gửi dữ liệu sai, phân loại phản ứng, kiểm tra máy chủ còn sống."""
 from __future__ import annotations
 
 import asyncio
@@ -98,6 +98,8 @@ def build_cases() -> list[Case]:
              msg(T.SEND, {"room": "fuzz-unicode", "text": "\ud800"})), "BAD_REQUEST", login=True),
         Case("30_history_over_frame", "tài nguyên", (msg(T.JOIN, {"room": "fuzz-history"}), *fill,
              msg(T.HISTORY, {"room": "fuzz-history", "limit": 200})), T.HISTORY_RESULT, login=True),
+        Case("31_ts_nan", "lệnh", (msg(T.JOIN, {"room": "fuzz-ts"}),
+             msg(T.SEND, {"room": "fuzz-ts", "text": "a", "client_ts": float("nan")})), "BAD_REQUEST", login=True),
     ]
 
 

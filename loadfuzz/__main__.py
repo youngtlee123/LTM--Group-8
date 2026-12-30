@@ -46,7 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
     f = sub.add_parser("udp-fuzz", help="gửi gói UDP sai, kiểm tra máy chủ bỏ qua và vẫn sống")
     f.add_argument("--wait", type=float, default=0.5, help="giây chờ phản ứng mỗi ca")
     f.add_argument("--seed", type=int, default=16, help="seed sinh dữ liệu ngẫu nhiên (chạy lại y hệt)")
-    for name, text in (("fuzz", "30 ca fuzz TCP/UDP + L7"), ("gen", "chạy ca do AI sinh")):
+    for name, text in (("fuzz", "31 ca fuzz TCP/UDP + L7"), ("gen", "chạy ca do AI sinh")):
         g = sub.add_parser(name, help=text)
         g.add_argument("--user", default="load01")
         g.add_argument("--wait", type=float, default=3.0)
