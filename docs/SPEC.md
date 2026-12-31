@@ -56,6 +56,7 @@ Dữ liệu: chỉ tài khoản và tin nhắn **mô phỏng**; công cụ chỉ
 | L10 | Tin có nửa ký tự Unicode (`"\ud800"`) không mã hóa lại UTF-8 được khi phát tán | `29_lone_surrogate` | Mọi người trong phòng bị ngắt; tin nằm trong lịch sử nên không ai `JOIN` lại được | Thử mã hóa lại trong `decode_body`, hỏng thì trả 400 (**lỗi thật**, có cả ở v1 trước 29/12, AI phát hiện khi rà code) |
 | L11 | Lịch sử phòng vượt 64 KiB | `30_history_over_frame` | Không trả `HISTORY_RESULT`; người mới không `JOIN` được phòng có nhiều tin dài | `history()` bỏ bớt tin cũ nhất cho vừa một khung (**lỗi thật**, có cả ở v1 trước 29/12, AI phát hiện khi rà code) |
 | L12 | Số nguyên hơn 4300 chữ số làm `json.loads` ném `ValueError` | `28_int_5000_digits` | `đóng`, không trả `ERROR` | Bắt `ValueError`, trả 400 (**lỗi thật**, có cả ở v1 trước 29/12, AI phát hiện khi rà code) |
+| L13 | `client_ts` là `NaN` hoặc `Infinity` vẫn được nhận | `31_ts_nan` | Trả `ACK` và phát tán `NaN`, không phải JSON hợp lệ | Kiểm tra số hữu hạn, trả 400 (**lỗi thật**, có cả ở v1 trước 31/12, AI phát hiện khi rà code) |
 
 Nhóm nên **tìm thêm lỗi thật** bằng ca do AI sinh và ghi vào bảng này (mục 7 báo cáo).
 

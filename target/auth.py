@@ -54,7 +54,7 @@ class AuthService:
         self._max_attempts = max_attempts
         self._lockout_seconds = lockout_seconds
         self._token_ttl = token_ttl
-        self._failed_attempts: dict[str, int] = {}
+        self._failed_attempts: dict[str, list[float]] = {}
         self._locked_until: dict[str, float] = {}
         self._tokens: dict[str, tuple[str, float]] = {}
 
@@ -75,12 +75,14 @@ class AuthService:
         is_valid = stored_hash is not None and ok
 
         if not is_valid:
-            attempts = self._failed_attempts.get(username, 0) + 1
-            if attempts >= self._max_attempts:
-                self._failed_attempts[username] = 0
+            # Chỉ đếm các lần sai trong lockout_seconds gần nhất
+            recent = [t for t in self._failed_attempts.get(username, []) if now - t < self._lockout_seconds]
+            recent.append(now)
+            if len(recent) >= self._max_attempts:
+                self._failed_attempts.pop(username, None)
                 self._locked_until[username] = now + self._lockout_seconds
                 raise ProtocolError(ErrorCode.LOCKED, "too many failed attempts")
-            self._failed_attempts[username] = attempts
+            self._failed_attempts[username] = recent
             raise ProtocolError(ErrorCode.AUTH_FAILED, "invalid username or password")
 
         self._failed_attempts.pop(username, None)

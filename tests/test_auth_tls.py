@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -66,6 +67,16 @@ def test_auth_service_lockout_after_5_failures():
     with pytest.raises(ProtocolError) as exc:
         asyncio.run(svc.login("alice", "wrong"))
     assert exc.value.code == ErrorCode.LOCKED
+
+
+def test_auth_service_old_failures_expire():
+    users = {"alice": hash_password("pw123")}
+    svc = AuthService(users, max_attempts=2, lockout_seconds=0.1)
+    for _ in range(3):
+        with pytest.raises(ProtocolError) as exc:
+            asyncio.run(svc.login("alice", "wrong"))
+        assert exc.value.code == ErrorCode.AUTH_FAILED
+        time.sleep(0.2)
 
 
 def test_auth_service_locked_even_with_correct_password():

@@ -15,7 +15,7 @@ from target.udp_probe import start_udp_probe
 # Các ca chắc chắn lộ lỗi ở v0. Bổ sung sau lần chạy đầu với protocol.py thật.
 EXPECTED_V0 = {"01_len_over_max", "02_len_huge", "11_data_string", "12_data_array",
                "15_silent", "16_ping_only", "28_int_5000_digits", "29_lone_surrogate",
-               "30_history_over_frame", "L7_rate_limit"}
+               "30_history_over_frame", "31_ts_nan", "L7_rate_limit"}
 
 
 @pytest.fixture(scope="module")
@@ -56,5 +56,5 @@ def test_v0_bi_bat_loi(cert):
 
 def test_v1_sach(cert):
     result = asyncio.run(_run("v1", cert))
-    assert result["cases"] == 31
+    assert result["cases"] == 32
     assert not _failed(result)

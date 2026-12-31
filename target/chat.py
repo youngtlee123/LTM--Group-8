@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import logging
+import math
 import re
 import time
 from collections import deque
@@ -231,8 +232,12 @@ class ChatService:
     def _send(self, session: Session, data: dict, id_: int | None) -> None:
         room = self._member_room(session, data.get("room"))
         text = require_str(data, "text", 2000)
+        client_ts = data.get("client_ts")
+        # v0: nhận cả NaN/Infinity rồi phát tán thành JSON không hợp lệ (L13).
+        if self.cfg.strict and isinstance(client_ts, float) and not math.isfinite(client_ts):
+            raise ProtocolError(ErrorCode.BAD_REQUEST, "'client_ts' must be a finite number")
         # v0: không giới hạn tốc độ gửi tin, một client spam làm ngập cả phòng (lỗi cài sẵn L7).
         if self.cfg.strict and not session.bucket.allow():
             raise ProtocolError(ErrorCode.RATE_LIMITED, "slow down")
-        item = self.post_message(session.username, room, text, data.get("client_ts"))
+        item = self.post_message(session.username, room, text, client_ts)
         session.push(make(T.ACK, {"room": room.name, "msg_id": item["msg_id"], "server_ts": item["server_ts"]}, id_))
