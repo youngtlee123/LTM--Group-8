@@ -1,5 +1,5 @@
 # Thư viện chạy ứng dụng
-fastapi>=0.115,<1
+fastapi>=0.170.1,<1
 uvicorn[standard]>=0.56.0
 httpx>=0.29.0
 python-dotenv>=1.0
